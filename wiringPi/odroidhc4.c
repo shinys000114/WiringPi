@@ -247,8 +247,10 @@ static int gpioToDSReg (int pin)
 static int gpioToMuxReg (int pin)
 {
 	switch (pin) {
-	case	C4_GPIOH_PIN_START	...C4_GPIOH_PIN_END:
+	case	C4_GPIOH_PIN_START	...C4_GPIOH_PIN_START + 7:
 		return  C4_GPIOH_MUX_B_REG_OFFSET;
+	case	C4_GPIOH_PIN_END:
+		return  C4_GPIOH_MUX_C_REG_OFFSET;
 	case	C4_GPIOA_PIN_START	...C4_GPIOA_PIN_START + 7:
 		return  C4_GPIOA_MUX_D_REG_OFFSET;
 	case	C4_GPIOA_PIN_START + 8	...C4_GPIOA_PIN_END:
