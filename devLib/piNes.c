@@ -89,7 +89,12 @@ unsigned int readNesJoystick (int joystick)
   unsigned int value = 0 ;
   int  i ;
 
-  struct nesPinsStruct *pins = &nesPins [joystick] ;
+  struct nesPinsStruct *pins ;
+
+  if ((joystick < 0) || (joystick >= joysticks))
+    return 0 ;
+
+  pins = &nesPins [joystick] ;
  
 // Toggle Latch - which presents the first bit
 

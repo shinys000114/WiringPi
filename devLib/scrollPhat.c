@@ -259,6 +259,9 @@ int scrollPhatPutchar (int c)
   else
     c -= 32 ;
 
+  if ((c < 0) || (c >= (int)(sizeof (scrollPhatFont) / fontHeight)))
+    c = 0 ;	// unsupported character: render as a space
+
   fontPtr = scrollPhatFont + c * fontHeight ;
 
 // Work out width of this character

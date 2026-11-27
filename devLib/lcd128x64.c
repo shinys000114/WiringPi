@@ -482,6 +482,12 @@ void lcd128x64ellipse (int cx, int cy, int xRadius, int yRadius, int colour, int
   int twoAsquare, twoBsquare ;
   int stoppingX, stoppingY ;
 
+  if ((xRadius == 0) && (yRadius == 0))	// the loops below never end for a 0x0 ellipse
+  {
+    lcd128x64point (cx, cy, colour) ;
+    return ;
+  }
+
   twoAsquare = 2 * xRadius * xRadius ;
   twoBsquare = 2 * yRadius * yRadius ;
 

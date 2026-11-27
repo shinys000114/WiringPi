@@ -73,11 +73,17 @@ struct lcdDataStruct
   int rsPin, strbPin ;
   int dataPins [8] ;
   int cx, cy ;
+  int lcdControl ;
 } ;
 
 struct lcdDataStruct *lcds [MAX_LCDS] ;
 
-static int lcdControl ;
+static struct lcdDataStruct *lcdGet (const int fd)
+{
+  if ((fd < 0) || (fd >= MAX_LCDS))
+    return NULL ;
+  return lcds [fd] ;
+}
 
 // Row offsets
 
@@ -184,7 +190,10 @@ static void put4Command (const struct lcdDataStruct *lcd, unsigned char command)
 
 void lcdHome (const int fd)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   putCommand (lcd, LCD_HOME) ;
   lcd->cx = lcd->cy = 0 ;
@@ -193,7 +202,10 @@ void lcdHome (const int fd)
 
 void lcdClear (const int fd)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   putCommand (lcd, LCD_CLEAR) ;
   putCommand (lcd, LCD_HOME) ;
@@ -210,38 +222,47 @@ void lcdClear (const int fd)
 
 void lcdDisplay (const int fd, int state)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   if (state)
-    lcdControl |=  LCD_DISPLAY_CTRL ;
+    lcd->lcdControl |=  LCD_DISPLAY_CTRL ;
   else
-    lcdControl &= ~LCD_DISPLAY_CTRL ;
+    lcd->lcdControl &= ~LCD_DISPLAY_CTRL ;
 
-  putCommand (lcd, LCD_CTRL | lcdControl) ; 
+  putCommand (lcd, LCD_CTRL | lcd->lcdControl) ; 
 }
 
 void lcdCursor (const int fd, int state)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   if (state)
-    lcdControl |=  LCD_CURSOR_CTRL ;
+    lcd->lcdControl |=  LCD_CURSOR_CTRL ;
   else
-    lcdControl &= ~LCD_CURSOR_CTRL ;
+    lcd->lcdControl &= ~LCD_CURSOR_CTRL ;
 
-  putCommand (lcd, LCD_CTRL | lcdControl) ; 
+  putCommand (lcd, LCD_CTRL | lcd->lcdControl) ; 
 }
 
 void lcdCursorBlink (const int fd, int state)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   if (state)
-    lcdControl |=  LCD_BLINK_CTRL ;
+    lcd->lcdControl |=  LCD_BLINK_CTRL ;
   else
-    lcdControl &= ~LCD_BLINK_CTRL ;
+    lcd->lcdControl &= ~LCD_BLINK_CTRL ;
 
-  putCommand (lcd, LCD_CTRL | lcdControl) ; 
+  putCommand (lcd, LCD_CTRL | lcd->lcdControl) ; 
 }
 
 
@@ -253,7 +274,11 @@ void lcdCursorBlink (const int fd, int state)
 
 void lcdSendCommand (const int fd, unsigned char command)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
+
   putCommand (lcd, command) ;
 }
 
@@ -267,11 +292,14 @@ void lcdSendCommand (const int fd, unsigned char command)
 
 void lcdPosition (const int fd, int x, int y)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   if ((x > lcd->cols) || (x < 0))
     return ;
-  if ((y > lcd->rows) || (y < 0))
+  if ((y >= lcd->rows) || (y < 0))
     return ;
 
   putCommand (lcd, x + (LCD_DGRAM | rowOff [y])) ;
@@ -289,14 +317,19 @@ void lcdPosition (const int fd, int x, int y)
 
 void lcdCharDef (const int fd, int index, unsigned char data [8])
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
   int i ;
+
+  if (lcd == NULL)
+    return ;
 
   putCommand (lcd, LCD_CGRAM | ((index & 7) << 3)) ;
 
   digitalWrite (lcd->rsPin, 1) ;
   for (i = 0 ; i < 8 ; ++i)
     sendDataCmd (lcd, data [i]) ;
+
+  putCommand (lcd, lcd->cx + (LCD_DGRAM | rowOff [lcd->cy])) ;	// back to DDRAM
 }
 
 
@@ -309,7 +342,10 @@ void lcdCharDef (const int fd, int index, unsigned char data [8])
 
 void lcdPutchar (const int fd, unsigned char data)
 {
-  struct lcdDataStruct *lcd = lcds [fd] ;
+  struct lcdDataStruct *lcd = lcdGet (fd) ;
+
+  if (lcd == NULL)
+    return ;
 
   digitalWrite (lcd->rsPin, 1) ;
   sendDataCmd  (lcd, data) ;
@@ -388,10 +424,10 @@ int lcdInit (const int rows, const int cols, const int bits,
   if (! ((bits == 4) || (bits == 8)))
     return -1 ;
 
-  if ((rows < 0) || (rows > 20))
+  if ((rows < 1) || (rows > 4))
     return -1 ;
 
-  if ((cols < 0) || (cols > 20))
+  if ((cols < 1) || (cols > 20))
     return -1 ;
 
 // Create a new LCD:
@@ -419,6 +455,7 @@ int lcdInit (const int rows, const int cols, const int bits,
   lcd->cols    = cols ;
   lcd->cx      = 0 ;
   lcd->cy      = 0 ;
+  lcd->lcdControl = 0 ;
 
   lcd->dataPins [0] = d0 ;
   lcd->dataPins [1] = d1 ;
@@ -476,8 +513,10 @@ int lcdInit (const int rows, const int cols, const int bits,
   }
 
   if (lcd->rows > 1)
-  {
     func |= LCD_FUNC_N ;
+
+  if ((lcd->rows > 1) || (lcd->bits == 4))	// 4-bit mode always needs a full function set
+  {
     putCommand (lcd, func) ; delay (35) ;
   }
 

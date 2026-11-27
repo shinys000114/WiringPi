@@ -89,7 +89,7 @@ static void dsShiftOut (unsigned int data)
 
   for (i = 0 ; i < 8 ; ++i)
   {
-    digitalWrite (dPin, data & (1 << i)) ;	delayMicroseconds (1) ;
+    digitalWrite (dPin, (data >> i) & 1) ;	delayMicroseconds (1) ;
     digitalWrite (cPin, HIGH) ;			delayMicroseconds (1) ;
     digitalWrite (cPin, LOW) ;			delayMicroseconds (1) ;
   }

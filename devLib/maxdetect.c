@@ -85,7 +85,7 @@ static int maxDetectLowHighWait (const int pin)
  *********************************************************************************
  */
 
-static unsigned int maxDetectClockByte (const int pin)
+static int maxDetectClockByte (const int pin, unsigned char *out)
 {
   unsigned int byte = 0 ;
   int bit ;
@@ -93,7 +93,7 @@ static unsigned int maxDetectClockByte (const int pin)
   for (bit = 0 ; bit < 8 ; ++bit)
   {
     if (!maxDetectLowHighWait (pin))
-      return 0 ;
+      return FALSE ;
 
 // bit starting now - we need to time it.
 
@@ -103,7 +103,8 @@ static unsigned int maxDetectClockByte (const int pin)
       byte |= 1 ;
   }
 
-  return byte ;
+  *out = byte ;
+  return TRUE ;
 }
 
 
@@ -141,7 +142,8 @@ int maxDetectRead (const int pin, unsigned char buffer [4])
 // and read in 5 bytes (40 bits)
 
   for (i = 0 ; i < 5 ; ++i)
-    localBuf [i] = maxDetectClockByte (pin) ;
+    if (!maxDetectClockByte (pin, &localBuf [i]))
+      return FALSE ;
 
   checksum = 0 ;
   for (i = 0 ; i < 4 ; ++i)
@@ -178,33 +180,69 @@ int maxDetectRead (const int pin, unsigned char buffer [4])
  *********************************************************************************
  */
 
+#define	RHT03_SLOTS	8
+
+struct rht03Slot
+{
+  int used, pin, lastTemp, lastRh, lastResult ;
+  struct timeval then ;
+} ;
+
 int readRHT03 (const int pin, int *temp, int *rh)
 {
-  static struct timeval then ;	// will initialise to zero
-  static        int     lastTemp = 0 ;
-  static        int     lastRh   = 0 ;
+// Hold-off timer and last reading are kept per sensor pin
 
-  int result ;
+  static struct rht03Slot slots [RHT03_SLOTS] ;	// will initialise to zero
+
+  struct rht03Slot *s = NULL ;
+  int result, i ;
   struct timeval now, timeOut ;
   unsigned char buffer [4] ;
+
+  for (i = 0 ; i < RHT03_SLOTS ; ++i)
+    if (slots [i].used && (slots [i].pin == pin))
+    {
+      s = &slots [i] ;
+      break ;
+    }
+
+// First use of this pin: claim a free slot. With none left, s stays NULL
+//	and the read is done without hold-off or caching
+
+  if (s == NULL)
+    for (i = 0 ; i < RHT03_SLOTS ; ++i)
+      if (!slots [i].used)
+      {
+	s = &slots [i] ;
+	s->used = TRUE ;
+	s->pin  = pin ;
+	break ;
+      }
 
 // The data sheets say to not read more than once every 2 seconds, so you
 //	get the last good reading
 
   gettimeofday (&now, NULL) ;
-  if (timercmp (&now, &then, <))
+  if ((s != NULL) && timercmp (&now, &s->then, <))
   {
-    *rh   = lastRh ;
-    *temp = lastTemp ;
-    return TRUE ;
+    if (s->lastResult)
+    {
+      *rh   = s->lastRh ;
+      *temp = s->lastTemp ;
+    }
+    return s->lastResult ;
   }
 
 // Set timeout for next read
 
-  gettimeofday (&now, NULL) ;
-  timerclear   (&timeOut) ;
-  timeOut.tv_sec = 2 ;
-  timeradd (&now, &timeOut, &then) ;
+  if (s != NULL)
+  {
+    gettimeofday (&now, NULL) ;
+    timerclear   (&timeOut) ;
+    timeOut.tv_sec = 2 ;
+    timeradd (&now, &timeOut, &s->then) ;
+    s->lastResult = FALSE ;
+  }
 
 // Read ...
   
@@ -231,8 +269,12 @@ int readRHT03 (const int pin, int *temp, int *rh)
   if ((*rh > 999) || (*temp > 800) || (*temp < -400))
     return FALSE ;
 
-  lastRh   = *rh ;
-  lastTemp = *temp ;
+  if (s != NULL)
+  {
+    s->lastRh     = *rh ;
+    s->lastTemp   = *temp ;
+    s->lastResult = TRUE ;
+  }
 
   return TRUE ;
 }
