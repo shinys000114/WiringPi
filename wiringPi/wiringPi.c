@@ -839,13 +839,78 @@ unsigned int digitalReadByte (void)
 }
 
 /*----------------------------------------------------------------------------*/
-int waitForInterrupt (int pin, int mS)
+/*
+ * sysfs interrupts:
+ *	one thread per pin polls /sys/class/gpio/gpioN/value. The callbacks run
+ *	one at a time with pinMutex held and thread cancellation disabled, so a
+ *	thread is only cancelled while it waits in poll().
+ */
+/*----------------------------------------------------------------------------*/
+static __thread int isrCallbackRunning;	/* this thread runs a callback, pinMutex held */
+
+/* index into sysFds/isrFunctions/isrThreadIds for a native gpio, or -1 */
+static int isrPinIndex (int gpio)
 {
-	int fd, x;
+	int idx;
+
+	if (gpio < 0)
+		return -1;
+	idx = PIN_NUM_CALC_SYSFD(gpio);
+
+	return (idx >= 0 && idx < 256) ? idx : -1;
+}
+
+/* pinMutex is already held when called from a callback */
+static void isrLock (void)
+{
+	if (!isrCallbackRunning)
+		pthread_mutex_lock (&pinMutex) ;
+}
+
+static void isrUnlock (void)
+{
+	if (!isrCallbackRunning)
+		pthread_mutex_unlock (&pinMutex) ;
+}
+
+/*
+ * isrStop:
+ *	Stop the interrupt thread of a pin (isrLock held). From a callback the
+ *	thread is detached (it can be the caller itself, or wait for pinMutex),
+ *	otherwise the lock is dropped and the thread joined.
+ */
+static int isrStop (int idx)
+{
+	pthread_t threadId = libwiring.isrThreadIds[idx];
+
+	if (!threadId)
+		return -1;
+
+	libwiring.isrFunctions[idx] = NULL;
+	libwiring.isrThreadIds[idx] = 0;
+	pthread_cancel (threadId) ;
+
+#ifndef __ANDROID__
+	if (!isrCallbackRunning) {
+		isrUnlock () ;
+		pthread_join (threadId, NULL) ;
+		isrLock () ;
+		return 0;
+	}
+#endif
+	/* no pthread_cancel on Android: the thread ends at its next edge */
+	pthread_detach (threadId) ;
+	return 0;
+}
+
+/*----------------------------------------------------------------------------*/
+static int sysfsWaitForInterrupt (int gpio, int mS)
+{
+	int fd, x, idx;
 	uint8_t c;
 	struct pollfd polls;
 
-	if ((fd = libwiring.sysFds[PIN_NUM_CALC_SYSFD(pin)]) ==  -1)
+	if ((idx = isrPinIndex(gpio)) < 0 || (fd = libwiring.sysFds[idx]) == -1)
 		return	-2;
 
 	// Setup poll structure
@@ -867,23 +932,54 @@ int waitForInterrupt (int pin, int mS)
 }
 
 /*----------------------------------------------------------------------------*/
+int waitForInterrupt (int pin, int mS)
+{
+	/* the sysfs nodes are kept by native gpio number */
+	if (libwiring.mode == MODE_PINS || libwiring.mode == MODE_PHYS) {
+		if (pin < 0 || pin > 63 || !libwiring.getModeToGpio)
+			return	-2;
+		if ((pin = libwiring.getModeToGpio(libwiring.mode, pin)) < 0)
+			return	-2;
+	}
+
+	return sysfsWaitForInterrupt (pin, mS);
+}
+
+/*----------------------------------------------------------------------------*/
 static void *interruptHandler (void *arg)
 {
-	int myPin ;
+	int myPin, idx ;
+#ifndef __ANDROID__
+	int oldState ;
+#endif
 
 	(void)piHiPri (55) ;	// Only effective if we run as root
 
 	myPin   = *((int *) arg);
 	free(arg);
+	idx = isrPinIndex(myPin);
 
 	for (;;)
-		if (waitForInterrupt (myPin, -1) > 0) {
+		if (sysfsWaitForInterrupt (myPin, -1) > 0) {
 			pthread_mutex_lock (&pinMutex) ;
-			if (libwiring.isrFunctions[PIN_NUM_CALC_SYSFD(myPin)] == 0) {
+#ifndef __ANDROID__
+			pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, &oldState) ;
+#endif
+			/* cancelled or replaced by a new wiringPiISR() */
+			if (libwiring.isrFunctions[idx] == NULL ||
+			    !pthread_equal (libwiring.isrThreadIds[idx], pthread_self ())) {
+#ifndef __ANDROID__
+				pthread_setcancelstate (oldState, NULL) ;
+#endif
 				pthread_mutex_unlock (&pinMutex) ;
 				break;
 			}
-			libwiring.isrFunctions [PIN_NUM_CALC_SYSFD(myPin)] () ;
+			isrCallbackRunning = TRUE;
+			libwiring.isrFunctions [idx] () ;
+			isrCallbackRunning = FALSE;
+#ifndef __ANDROID__
+			pthread_setcancelstate (oldState, NULL) ;
+#endif
 			pthread_mutex_unlock (&pinMutex) ;
 		}
 
@@ -895,10 +991,10 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 {
 	pthread_t threadId;
 	char fName   [64];
-	char  pinS [8];
-	int   count, i;
+	int   count, i, idx;
 	char  c;
 	int   GpioPin;
+	int  *pinNumber;
 
 	if (libwiring.mode == MODE_UNINITIALISED)
 		return wiringPiFailure (
@@ -906,13 +1002,27 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 			"wiringPiISR: wiringPi has not been initialised. " \
 			"Unable to continue.\n") ;
 
-	if (libwiring.getModeToGpio)
-		GpioPin = libwiring.getModeToGpio(libwiring.mode, pin);
-	else
+	/* the sysfs nodes are kept by native gpio number, as in waitForInterrupt */
+	GpioPin = pin;
+	if (libwiring.mode == MODE_PINS || libwiring.mode == MODE_PHYS) {
+		if (libwiring.getModeToGpio)
+			GpioPin = libwiring.getModeToGpio(libwiring.mode, pin);
+		else
+			return wiringPiFailure (
+				WPI_FATAL,
+				"%s: getModeToGpio function not initialize!\n",
+				__func__);
+	}
+
+	if ((idx = isrPinIndex(GpioPin)) < 0)
 		return wiringPiFailure (
 			WPI_FATAL,
-			"%s: getModeToGpio function not initialize!\n",
-			__func__);
+			"wiringPiISR: pin %d is not available\n", pin) ;
+
+	/* a pin has one handler: stop the one already registered */
+	isrLock () ;
+	(void)isrStop (idx) ;
+	isrUnlock () ;
 
 	// Now export the pin and set the right edge
 	// We're going to use the gpio program to do this, so it assumes
@@ -920,12 +1030,21 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 	// is a way that will work when we're running in "Sys" mode, as
 	// a non-root user. (without sudo)
 	if (mode != INT_EDGE_SETUP) {
-		sprintf (pinS, "%d", GpioPin) ;
-
 		char temp[64];
 		sprintf(temp, "/sys/class/gpio/gpio%d", GpioPin);
 		if (access(temp, F_OK) == 0) {
-			FILE *unexport = fopen("/sys/class/gpio/unexport", "w");
+			FILE *unexport;
+
+			/* the unexport removes the node: reopen its value file below */
+			if (libwiring.sysFds[idx] != -1) {
+				close (libwiring.sysFds[idx]) ;
+				libwiring.sysFds[idx] = -1;
+			}
+			if ((unexport = fopen("/sys/class/gpio/unexport", "w")) == NULL)
+				return wiringPiFailure (
+					WPI_FATAL,
+					"wiringPiISR: unable to open %s: %s\n",
+					"/sys/class/gpio/unexport", strerror (errno)) ;
 			fprintf (unexport, "%d\n", GpioPin);
 			fclose(unexport);
 		}
@@ -933,7 +1052,11 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 		FILE *export, *direct, *edge;
 		int count;
 
-		export = fopen("/sys/class/gpio/export", "w") ;
+		if ((export = fopen("/sys/class/gpio/export", "w")) == NULL)
+			return wiringPiFailure (
+				WPI_FATAL,
+				"wiringPiISR: unable to open %s: %s\n",
+				"/sys/class/gpio/export", strerror (errno)) ;
 		fprintf (export, "%d\n", GpioPin) ;
 		fclose (export) ;
 
@@ -976,16 +1099,21 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 			fprintf (edge, "both\n");
 		else
 			fprintf (edge, "none\n");
-		fclose (edge) ;
+		/* a rejected edge (e.g. no irq for the line) shows up here */
+		if (fclose (edge) != 0)
+			return wiringPiFailure (
+				WPI_FATAL,
+				"wiringPiISR: unable to set %s: %s\n",
+				fEdge, strerror (errno)) ;
 	}
 
 	// Now pre-open the /sys/class node - but it may already be open if
 	//	we are in Sys mode...
 
-	if (libwiring.sysFds [PIN_NUM_CALC_SYSFD(GpioPin)] == -1) {
+	if (libwiring.sysFds [idx] == -1) {
 		sprintf (fName, "/sys/class/gpio/gpio%d/value", GpioPin) ;
 
-		if ((libwiring.sysFds [PIN_NUM_CALC_SYSFD(GpioPin)] = open (fName, O_RDWR)) < 0)
+		if ((libwiring.sysFds [idx] = open (fName, O_RDWR)) < 0)
 			return wiringPiFailure (
 				WPI_FATAL,
 				"wiringPiISR: unable to open %s: %s\n",
@@ -993,29 +1121,39 @@ int wiringPiISR (int pin, int mode, void (*function)(void))
 	}
 
 	// Clear any initial pending interrupt
-	ioctl (libwiring.sysFds [PIN_NUM_CALC_SYSFD(GpioPin)], FIONREAD, &count) ;
+	count = 0;
+	ioctl (libwiring.sysFds [idx], FIONREAD, &count) ;
 	for (i = 0 ; i < count ; ++i)
-		if (read(libwiring.sysFds [PIN_NUM_CALC_SYSFD(GpioPin)], &c, 1) < 0) {
+		if (read(libwiring.sysFds [idx], &c, 1) < 0) {
 			fprintf(stderr, "Unable to read from the sysfs GPIO node: %s \n", strerror(errno));
 		}
 
-	pthread_mutex_lock (&pinMutex) ;
-	int *pinNumber = malloc(sizeof(*pinNumber));
-	*pinNumber= GpioPin ;
-	pthread_create (&threadId, NULL, interruptHandler, pinNumber) ;
-	pthread_mutex_unlock (&pinMutex) ;
+	if ((pinNumber = malloc(sizeof(*pinNumber))) == NULL)
+		return wiringPiFailure (
+			WPI_FATAL,
+			"wiringPiISR: unable to allocate memory: %s\n", strerror (errno)) ;
+	*pinNumber = GpioPin ;
 
-	pthread_mutex_lock (&pinMutex) ;
-	libwiring.isrFunctions [PIN_NUM_CALC_SYSFD(GpioPin)] = function ;
-	libwiring.isrThreadIds [PIN_NUM_CALC_SYSFD(GpioPin)] = threadId ;
-	pthread_mutex_unlock (&pinMutex) ;
+	/* the thread looks up its handler under pinMutex: store it first */
+	isrLock () ;
+	libwiring.isrFunctions [idx] = function ;
+	if (pthread_create (&threadId, NULL, interruptHandler, pinNumber) != 0) {
+		libwiring.isrFunctions [idx] = NULL ;
+		isrUnlock () ;
+		free (pinNumber) ;
+		return wiringPiFailure (
+			WPI_FATAL,
+			"wiringPiISR: unable to create the interrupt thread\n") ;
+	}
+	libwiring.isrThreadIds [idx] = threadId ;
+	isrUnlock () ;
 
 	return 0 ;
 }
 
 /*----------------------------------------------------------------------------*/
 int wiringPiISRCancel(int pin) {
-	int GpioPin = -1;
+	int GpioPin = -1, idx, ret;
 
 	if (libwiring.mode == MODE_UNINITIALISED)
 		return wiringPiFailure (
@@ -1023,29 +1161,31 @@ int wiringPiISRCancel(int pin) {
 			"wiringPiISRCancel: wiringPi has not been initialised. " \
 			"Unable to continue.\n") ;
 
-	if (libwiring.getModeToGpio)
-		GpioPin = libwiring.getModeToGpio(libwiring.mode, pin);
-	else
-		return wiringPiFailure (
-			WPI_FATAL,
-			"%s: getModeToGpio function not initialize!\n",
-			__func__);
-
-	pthread_t threadId = libwiring.isrThreadIds[PIN_NUM_CALC_SYSFD(GpioPin)];
-
-	if (pthread_cancel(threadId) < 0)
-		return wiringPiFailure (
-			WPI_FATAL,
-			"%s: wiringPiISRCancel: Unregister for the interrupt pin failed!\n",
-			__func__);
-	else {
-		pthread_mutex_lock (&pinMutex) ;
-		libwiring.isrFunctions[PIN_NUM_CALC_SYSFD(GpioPin)] = NULL;
-		libwiring.isrThreadIds[PIN_NUM_CALC_SYSFD(GpioPin)] = 0;
-		pthread_mutex_unlock (&pinMutex) ;
+	/* the sysfs nodes are kept by native gpio number, as in waitForInterrupt */
+	GpioPin = pin;
+	if (libwiring.mode == MODE_PINS || libwiring.mode == MODE_PHYS) {
+		if (libwiring.getModeToGpio)
+			GpioPin = libwiring.getModeToGpio(libwiring.mode, pin);
+		else
+			return wiringPiFailure (
+				WPI_FATAL,
+				"%s: getModeToGpio function not initialize!\n",
+				__func__);
 	}
 
-	return 0;
+	if ((idx = isrPinIndex(GpioPin)) < 0)
+		return wiringPiFailure (
+			WPI_FATAL,
+			"wiringPiISRCancel: pin %d is not available\n", pin) ;
+
+	isrLock () ;
+	ret = isrStop (idx) ;
+	isrUnlock () ;
+
+	if (ret < 0)
+		msg(MSG_WARN, "wiringPiISRCancel: no interrupt handler on pin %d\n", pin);
+
+	return ret;
 }
 
 /*----------------------------------------------------------------------------*/

@@ -42,7 +42,7 @@
 #endif
 
 #define	UNU			__attribute__((unused))
-#define PIN_NUM_CALC_SYSFD(X)	(X > 255 ? X - libwiring.pinBase : X)
+#define PIN_NUM_CALC_SYSFD(X)	((X) > 255 ? (X) - libwiring.pinBase : (X))
 
 #define	ENV_DEBUG		"WIRINGPI_DEBUG"
 #define	ENV_CODES		"WIRINGPI_CODES"
