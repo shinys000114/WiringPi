@@ -65,7 +65,7 @@ static const int phyToGpio[64] = {
 	484,  -1,	// 19 | 20
 	485, 490,	// 21 | 22
 	487, 486,	// 23 | 24
-	 -1, 433,	// 25 | 26
+	 -1, 483,	// 25 | 26
 	455, 454,	// 27 | 28
 	468,  -1,	// 29 | 30
 	469, 478,	// 31 | 32
@@ -107,7 +107,7 @@ static const int pinToPwmNum[64] = {
 	 -1,  1,	//  0 |  1
 	 -1, -1,	//  2 |  3
 	 -1,  0,	//  4 |  5 :      , PWM_C
-	 -1,  2,	//  6 |  7 : PWM_A, PWM_B
+	 -1,  2,	//  6 |  7 :      , PWM_B
 	 -1, -1,	//  8 |  9
 	 -1,  3,	// 10 | 11 :      , PWM_F
 	 -1, -1,	// 12 | 13
@@ -116,7 +116,7 @@ static const int pinToPwmNum[64] = {
 	 -1, -1,	// 18 | 19
 	 -1, -1,	// 20 | 21
 	 -1, -1,	// 22 | 23
-	  1, -1,	// 24 | 25
+	 -1, -1,	// 24 | 25
 	 -1, -1,	// 26 | 27
 	 -1, -1,	// 28 | 29
 	 -1, -1,	// 30 | 31
@@ -568,10 +568,11 @@ static int _setDrive (int pin, int value)
 	}
 
 	ds    = gpioToDSReg(pin);
-	shift = gpioToDSShift(pin);
+	/* 2 bits per pin */
+	shift = gpioToDSShift(pin) * 2;
 
-	*(gpio + ds) &= ~(0b11 << shift);
-	*(gpio + ds) |= (value << shift);
+	*(gpio + ds) &= ~(0b11U << shift);
+	*(gpio + ds) |= ((unsigned int)value << shift);
 
 	return 0;
 }
@@ -588,7 +589,8 @@ static int _getDrive (int pin)
 		return -1;
 
 	ds    = gpioToDSReg(pin);
-	shift = gpioToDSShift(pin);
+	/* 2 bits per pin */
+	shift = gpioToDSShift(pin) * 2;
 
 	return (*(gpio + ds)	>> shift) & 0b11;
 }
@@ -844,6 +846,7 @@ static int _digitalWriteByte (const unsigned int value)
 {
 	union	reg_bitfield	gpiox;
 	union	reg_bitfield	gpiod;
+	unsigned int		dv;
 
 	if (lib->mode == MODE_GPIO_SYS)
 		return -1;
@@ -852,24 +855,25 @@ static int _digitalWriteByte (const unsigned int value)
 	gpiod.wvalue = *(gpio + C5_GPIO_D_OFFSET + C5_GPIO_I_OFFSET);
 
 	/* Wiring PI GPIO0 = C5 GPIOX.5 */
-	gpiox.bits.bit5 = (value & 0x01);
-	/* Wiring PI GPIO1 = C5 GPIOX.16 */
-	gpiox.bits.bit16 = (value & 0x02);
+	gpiox.bits.bit5 = !!(value & 0x01);
+	/* Wiring PI GPIO1 = C5 GPIOX.6 */
+	gpiox.bits.bit6 = !!(value & 0x02);
 	/* Wiring PI GPIO2 = C5 GPIOX.15 */
-	gpiox.bits.bit15 = (value & 0x04);
+	gpiox.bits.bit15 = !!(value & 0x04);
 	/* Wiring PI GPIO3 = C5 GPIOX.4 */
-	gpiox.bits.bit4 = (value & 0x08);
-	/* Wiring PI GPIO4 = C5 GPIOD.2 */
-	gpiod.bits.bit2 = (value & 0x10);
-	/* Wiring PI GPIO5 = C5 GPIOD.3 */
-	gpiod.bits.bit3 = (value & 0x20);
-	/* Wiring PI GPIO6 = C5 GPIOX.6 */
-	gpiox.bits.bit6 = (value & 0x40);
+	gpiox.bits.bit4 = !!(value & 0x08);
+	/* Wiring PI GPIO6 = C5 GPIOX.14 */
+	gpiox.bits.bit14 = !!(value & 0x40);
 	/* Wiring PI GPIO7 = C5 GPIOD.4 */
-	gpiod.bits.bit4 = (value & 0x80);
+	gpiod.bits.bit4 = !!(value & 0x80);
 
 	*(gpio + C5_GPIO_X_OFFSET + C5_GPIO_O_OFFSET) = gpiox.wvalue;
 	*(gpio + C5_GPIO_D_OFFSET + C5_GPIO_O_OFFSET) = gpiod.wvalue;
+
+	/* Wiring PI GPIO4 = C5 GPIODV.1, GPIO5 = C5 GPIODV.2 (only these DV bits) */
+	dv = *(gpio + C5_GPIO_DV_OFFSET + C5_GPIO_O_OFFSET);
+	dv = (dv & ~0x6U) | ((value >> 3) & 0x6U);
+	*(gpio + C5_GPIO_DV_OFFSET + C5_GPIO_O_OFFSET) = dv;
 
 	return 0;
 }
@@ -878,6 +882,7 @@ static unsigned int _digitalReadByte (void)
 {
 	union	reg_bitfield	gpiox;
 	union	reg_bitfield	gpiod;
+	union	reg_bitfield	gpiodv;
 
 	unsigned int		value = 0;
 
@@ -886,12 +891,13 @@ static unsigned int _digitalReadByte (void)
 
 	gpiox.wvalue = *(gpio + C5_GPIO_X_OFFSET + C5_GPIO_I_OFFSET);
 	gpiod.wvalue = *(gpio + C5_GPIO_D_OFFSET + C5_GPIO_I_OFFSET);
+	gpiodv.wvalue = *(gpio + C5_GPIO_DV_OFFSET + C5_GPIO_I_OFFSET);
 
 	/* Wiring PI GPIO0 = C5 GPIOX.5 */
 	if (gpiox.bits.bit5)
 		value |= 0x01;
-	/* Wiring PI GPIO1 = C5 GPIOX.16 */
-	if (gpiox.bits.bit16)
+	/* Wiring PI GPIO1 = C5 GPIOX.6 */
+	if (gpiox.bits.bit6)
 		value |= 0x02;
 	/* Wiring PI GPIO2 = C5 GPIOX.15 */
 	if (gpiox.bits.bit15)
@@ -899,14 +905,14 @@ static unsigned int _digitalReadByte (void)
 	/* Wiring PI GPIO3 = C5 GPIOX.4 */
 	if (gpiox.bits.bit4)
 		value |= 0x08;
-	/* Wiring PI GPIO4 = C5 GPIOD.2 */
-	if (gpiod.bits.bit2)
+	/* Wiring PI GPIO4 = C5 GPIODV.1 */
+	if (gpiodv.bits.bit1)
 		value |= 0x10;
-	/* Wiring PI GPIO5 = C5 GPIOD.3 */
-	if (gpiod.bits.bit3)
+	/* Wiring PI GPIO5 = C5 GPIODV.2 */
+	if (gpiodv.bits.bit2)
 		value |= 0x20;
-	/* Wiring PI GPIO6 = C5 GPIOX.6 */
-	if (gpiox.bits.bit6)
+	/* Wiring PI GPIO6 = C5 GPIOX.14 */
+	if (gpiox.bits.bit14)
 		value |= 0x40;
 	/* Wiring PI GPIO7 = C5 GPIOD.4 */
 	if (gpiod.bits.bit4)
