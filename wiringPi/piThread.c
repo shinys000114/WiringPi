@@ -39,8 +39,18 @@ static pthread_mutex_t piMutexes [4] ;
 int piThreadCreate (void *(*fn)(void *))
 {
   pthread_t myThread ;
+  pthread_attr_t attr ;
+  int res ;
 
-  return pthread_create (&myThread, NULL, fn, NULL) ;
+// Detached: the handle is discarded, so nobody could join the thread
+
+  if ((res = pthread_attr_init (&attr)) != 0)
+    return res ;
+  pthread_attr_setdetachstate (&attr, PTHREAD_CREATE_DETACHED) ;
+  res = pthread_create (&myThread, &attr, fn, NULL) ;
+  pthread_attr_destroy (&attr) ;
+
+  return res ;
 }
 
 /*
@@ -53,11 +63,15 @@ int piThreadCreate (void *(*fn)(void *))
 
 void piLock (int key)
 {
+  if (key < 0 || key > 3)
+    return ;
   pthread_mutex_lock (&piMutexes [key]) ;
 }
 
 void piUnlock (int key)
 {
+  if (key < 0 || key > 3)
+    return ;
   pthread_mutex_unlock (&piMutexes [key]) ;
 }
 

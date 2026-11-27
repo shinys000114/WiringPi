@@ -55,6 +55,7 @@
 static volatile int marks         [MAX_PINS] ;
 static volatile int range         [MAX_PINS] ;
 static volatile pthread_t threads [MAX_PINS] ;
+static volatile int stopReq       [MAX_PINS] ;	// Android: no pthread_cancel
 static volatile int newPin = -1 ;
 
 
@@ -75,12 +76,11 @@ static void *softPwmThread (void *arg)
   pin = *((int *)arg) ;
   free (arg) ;
 
-  pin    = newPin ;
   newPin = -1 ;
 
   piHiPri (90) ;
 
-  for (;;)
+  while (!stopReq [pin])
   {
     mark  = marks [pin] ;
     space = range [pin] - mark ;
@@ -106,7 +106,7 @@ static void *softPwmThread (void *arg)
 
 void softPwmWrite (int pin, int value)
 {
-  if (pin < MAX_PINS)
+  if (pin >= 0 && pin < MAX_PINS)
   {
     /**/ if (value < 0)
       value = 0 ;
@@ -130,7 +130,7 @@ int softPwmCreate (int pin, int initialValue, int pwmRange)
   pthread_t myThread ;
   int *passPin ;
 
-  if (pin >= MAX_PINS)
+  if (pin < 0 || pin >= MAX_PINS)
     return -1 ;
 
   if (range [pin] != 0)	// Already running on this pin
@@ -138,6 +138,11 @@ int softPwmCreate (int pin, int initialValue, int pwmRange)
 
   if (pwmRange <= 0)
     return -1 ;
+
+  /**/ if (initialValue < 0)
+    initialValue = 0 ;
+  else if (initialValue > pwmRange)
+    initialValue = pwmRange ;
 
   passPin = malloc (sizeof (*passPin)) ;
   if (passPin == NULL)
@@ -152,6 +157,14 @@ int softPwmCreate (int pin, int initialValue, int pwmRange)
   *passPin = pin ;
   newPin   = pin ;
   res      = pthread_create (&myThread, NULL, softPwmThread, (void *)passPin) ;
+
+  if (res != 0)
+  {
+    newPin      = -1 ;
+    range [pin] = 0 ;
+    free (passPin) ;
+    return res ;
+  }
 
   while (newPin != -1)
     delay (1) ;
@@ -170,20 +183,17 @@ int softPwmCreate (int pin, int initialValue, int pwmRange)
 
 void softPwmStop (int pin)
 {
-  if (pin < MAX_PINS)
+  if (pin >= 0 && pin < MAX_PINS)
   {
     if (range [pin] != 0)
     {
 #ifdef ANDROID
-      int status;
-      if ( (status = pthread_kill(pin, SIGUSR1)) != 0)
-      {
-        printf("Error cancelling thread %d", pin);
-      }
+      stopReq [pin] = 1 ;
 #else
       pthread_cancel (threads [pin]) ;
 #endif
       pthread_join   (threads [pin], NULL) ;
+      stopReq [pin] = 0 ;
       range [pin] = 0 ;
       digitalWrite (pin, LOW) ;
     }

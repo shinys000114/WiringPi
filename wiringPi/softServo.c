@@ -26,7 +26,6 @@
 //#include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <sys/time.h>
 #include <pthread.h>
 
 #include "wiringPi.h"
@@ -84,17 +83,15 @@ static PI_THREAD (softServoThread)
   int myDelays [MAX_SERVOS] ;
   int myPins   [MAX_SERVOS] ;
 
-  struct timeval  tNow, tStart, tPeriod, tGap, tTotal ;
+  unsigned int    tStart ;
+  int             tGap ;
   struct timespec tNs ;
-
-  tTotal.tv_sec  =    0 ;
-  tTotal.tv_usec = 8000 ;
 
   piHiPri (50) ;
 
   for (;;)
   {
-    gettimeofday (&tStart, NULL) ;
+    tStart = micros () ;	// monotonic, unlike gettimeofday
 
     memcpy (myDelays, pulseWidth, sizeof (myDelays)) ;
     memcpy (myPins,   pinMap,     sizeof (myPins)) ;
@@ -141,12 +138,13 @@ static PI_THREAD (softServoThread)
 
 // Wait until the end of an 8mS time-slot
 
-    gettimeofday (&tNow, NULL) ;
-    timersub (&tNow, &tStart, &tPeriod) ;
-    timersub (&tTotal, &tPeriod, &tGap) ;
-    tNs.tv_sec  = tGap.tv_sec ;
-    tNs.tv_nsec = tGap.tv_usec * 1000 ;
-    nanosleep (&tNs, NULL) ;
+    tGap = 8000 - (int)(micros () - tStart) ;
+    if (tGap > 0)
+    {
+      tNs.tv_sec  = 0 ;
+      tNs.tv_nsec = (long)tGap * 1000L ;
+      nanosleep (&tNs, NULL) ;
+    }
   }
 
   return NULL ;
@@ -163,7 +161,8 @@ void softServoWrite (int servoPin, int value)
 {
   int servo ;
 
-  servoPin &= 63 ;
+  if (servoPin < 0)	// unused slots in pinMap[] are -1
+    return ;
 
   /**/ if (value < -250)
     value = -250 ;
@@ -184,7 +183,8 @@ void softServoWrite (int servoPin, int value)
 
 int softServoSetup (int p0, int p1, int p2, int p3, int p4, int p5, int p6, int p7)
 {
-  int servo ;
+  static int started = FALSE ;
+  int servo, res ;
 
   if (p0 != -1) { pinMode (p0, OUTPUT) ; digitalWrite (p0, LOW) ; }
   if (p1 != -1) { pinMode (p1, OUTPUT) ; digitalWrite (p1, LOW) ; }
@@ -207,5 +207,13 @@ int softServoSetup (int p0, int p1, int p2, int p3, int p4, int p5, int p6, int 
   for (servo = 0 ; servo < MAX_SERVOS ; ++servo)
     pulseWidth [servo] = 1500 ;		// Mid point
   
-  return piThreadCreate (softServoThread) ;
+// The running thread re-reads pinMap[] and pulseWidth[] every frame
+
+  if (started)
+    return 0 ;
+
+  if ((res = piThreadCreate (softServoThread)) == 0)
+    started = TRUE ;
+
+  return res ;
 }

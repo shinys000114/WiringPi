@@ -27,6 +27,7 @@
  */
 
 #include <stdio.h>
+#include <stdint.h>
 #include <pthread.h>
 
 #include "wiringPi.h"
@@ -38,6 +39,7 @@
 
 static int freqs         [MAX_PINS] ;
 static pthread_t threads [MAX_PINS] ;
+static volatile int stopReq [MAX_PINS] ;	// Android: no pthread_cancel
 
 static int newPin = -1 ;
 
@@ -56,12 +58,12 @@ static PI_THREAD (softToneThread)
   param.sched_priority = sched_get_priority_max (SCHED_RR) ;
   pthread_setschedparam (pthread_self (), SCHED_RR, &param) ;
 
-  pin    = newPin ;
+  pin    = (int)(intptr_t)dummy ;
   newPin = -1 ;
 
   piHiPri (50) ;
 
-  for (;;)
+  while (!stopReq [pin])
   {
     freq = freqs [pin] ;
     if (freq == 0)
@@ -90,7 +92,8 @@ static PI_THREAD (softToneThread)
 
 void softToneWrite (int pin, int freq)
 {
-  pin &= 63 ;
+  if (pin < 0 || pin >= MAX_PINS)
+    return ;
 
   /**/ if (freq < 0)
     freq = 0 ;
@@ -124,7 +127,13 @@ int softToneCreate (int pin)
   freqs [pin] = 0 ;
 
   newPin = pin ;
-  res    = pthread_create (&myThread, NULL, softToneThread, NULL) ;
+  res    = pthread_create (&myThread, NULL, softToneThread, (void *)(intptr_t)pin) ;
+
+  if (res != 0)
+  {
+    newPin = -1 ;
+    return res ;
+  }
 
   while (newPin != -1)
     delay (1) ;
@@ -149,15 +158,12 @@ void softToneStop (int pin)
   if (threads [pin] != 0)
   {
 #ifdef ANDROID
-      int status;
-      if ( (status = pthread_kill(pin, SIGUSR1)) != 0)
-      {
-        printf("Error cancelling thread %d", pin);
-      }
+      stopReq [pin] = 1 ;
 #else
       pthread_cancel (threads [pin]) ;
 #endif
     pthread_join   (threads [pin], NULL) ;
+    stopReq [pin] = 0 ;
     threads [pin] = 0 ;
     digitalWrite (pin, LOW) ;
   }
