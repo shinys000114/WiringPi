@@ -129,22 +129,32 @@ int htu21dSetup (const int pinBase)
   if ((fd = wiringPiI2CSetup (I2C_ADDRESS)) < 0)
     return FALSE ;
 
-  node = wiringPiNewNode (pinBase, 2) ;
-
-  node->fd         = fd ;
-  node->analogRead = myAnalogRead ;
-
 // Send a reset code to it:
 
   data = 0xFE ;
   if (write (fd, &data, 1) != 1)
+  {
+    close (fd) ;
     return FALSE ;
+  }
 
   delay (15) ;
 
 // Read the status register to check it's really there
 
   status = wiringPiI2CReadReg8 (fd, 0xE7) ;
+  if (status != 0x02)
+  {
+    close (fd) ;
+    return FALSE ;
+  }
 
-  return (status == 0x02) ? TRUE : FALSE ;
+// Only register the node once the sensor has answered
+
+  node = wiringPiNewNode (pinBase, 2) ;
+
+  node->fd         = fd ;
+  node->analogRead = myAnalogRead ;
+
+  return TRUE ;
 }

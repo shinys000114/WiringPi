@@ -49,8 +49,10 @@ void waitForConversion (int fd, unsigned char *buffer, int n)
 {
   for (;;)
   {
-    if (read(fd, buffer, n) < 0) {
+    if (read(fd, buffer, n) != n) {
       fprintf(stderr, "Unable to read from the file descriptor: %s \n", strerror(errno));
+      memset (buffer, 0, n) ;	// don't decode or poll a stale buffer
+      return ;
     }
     if ((buffer [n-1] & 0x80) == 0)
       break ;

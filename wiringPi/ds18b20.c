@@ -54,6 +54,7 @@ static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
   char buffer [4096] ;
   char *p ;
   int  temp, sign ;
+  int  n ;
 
   if (chan != 0)
     return -9999 ;
@@ -66,8 +67,9 @@ static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
 // Read the file - we know it's only a couple of lines, so this ought to be
 //	more than enough
 
-  if (read (fd, buffer, 4096) <= 0)	// Read nothing, or it failed in some odd way
+  if ((n = read (fd, buffer, sizeof (buffer) - 1)) <= 0)	// Read nothing, or it failed in some odd way
     return -9998 ;
+  buffer [n] = 0 ;	// strstr below needs a terminated string
 
 // Look for YES, then t=
 

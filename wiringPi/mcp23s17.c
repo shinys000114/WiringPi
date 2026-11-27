@@ -60,7 +60,7 @@ static void writeByte (uint8_t spiPort, uint8_t devId, uint8_t reg, uint8_t data
 
 static uint8_t readByte (uint8_t spiPort, uint8_t devId, uint8_t reg)
 {
-  uint8_t spiData [4] ;
+  uint8_t spiData [4] = { 0 } ;	// a failed transfer then reads back 0, not stack garbage
 
   spiData [0] = CMD_READ | ((devId & 7) << 1) ;
   spiData [1] = reg ;

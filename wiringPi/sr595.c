@@ -53,7 +53,7 @@ static void myDigitalWrite (struct wiringPiNodeStruct *node, int pin, int value)
   latchPin = node->data2 ;
   output   = node->data3 ;
 
-  mask = 1 << pin ;
+  mask = 1U << pin ;
 
   if (value == LOW)
     output &= (~mask) ;
@@ -67,7 +67,7 @@ static void myDigitalWrite (struct wiringPiNodeStruct *node, int pin, int value)
   digitalWrite (latchPin, LOW) ; delayMicroseconds (1) ;
     for (bit = bits - 1 ; bit >= 0 ; --bit)
     {
-      digitalWrite (dataPin, output & (1 << bit)) ;
+      digitalWrite (dataPin, (output >> bit) & 1) ;
 
       digitalWrite (clockPin, HIGH) ; delayMicroseconds (1) ;
       digitalWrite (clockPin, LOW) ;  delayMicroseconds (1) ;

@@ -32,11 +32,12 @@
 
 static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
 {
-  uint32_t spiData ;
+  uint32_t spiData = 0 ;
   int temp ;
   int chan = pin - node->pinBase ;
 
-  wiringPiSPIDataRW (node->fd, (unsigned char *)&spiData, 4) ;
+  if (wiringPiSPIDataRW (node->fd, (unsigned char *)&spiData, 4) < 0)
+    return -9999 ;
 
   spiData = __bswap_32(spiData) ;
 

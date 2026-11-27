@@ -38,33 +38,27 @@
 
 static int maxDetectLowHighWait (const int pin)
 {
-  struct timeval now, timeOut, timeUp ;
+  unsigned int start ;
+
+// The 1mS timeouts use the monotonic micros (), so a wall clock step can't stall them
 
 // If already high then wait for pin to go low
 
-  gettimeofday (&now, NULL) ;
-  timerclear   (&timeOut) ;
-  timeOut.tv_usec = 1000 ;
-  timeradd     (&now, &timeOut, &timeUp) ;
+  start = micros () ;
 
   while (digitalRead (pin) == HIGH)
   {
-    gettimeofday (&now, NULL) ;
-    if (timercmp (&now, &timeUp, >))
+    if ((micros () - start) > 1000)
       return FALSE ;
   }
 
 // Wait for it to go HIGH
 
-  gettimeofday (&now, NULL) ;
-  timerclear (&timeOut) ;
-  timeOut.tv_usec = 1000 ;
-  timeradd (&now, &timeOut, &timeUp) ;
+  start = micros () ;
 
   while (digitalRead (pin) == LOW)
   {
-    gettimeofday (&now, NULL) ;
-    if (timercmp (&now, &timeUp, >))
+    if ((micros () - start) > 1000)
       return FALSE ;
   }
 
