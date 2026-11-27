@@ -230,7 +230,8 @@ int wiringPiFailure (int fatal, const char *message, ...)
 
 	fprintf (stderr, "%s", buffer);
 
-	return 0 ;
+	/* the error is returned to the caller instead of exit() */
+	return -1 ;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -287,8 +288,15 @@ int inputToSysNode (const char* sysPath, const char* node, char* data) {
 				dest, strerror (errno));
 		return -errno;
 	}
-	fprintf(fd, "%s\n", data);
-	fclose(fd);
+	/* sysfs reports a rejected value when the buffer is written out */
+	if (fprintf(fd, "%s\n", data) < 0 || fflush(fd) == EOF) {
+		int err = errno;
+
+		fclose(fd);
+		return -err;
+	}
+	if (fclose(fd) == EOF)
+		return -errno;
 
 	return 0;
 }
@@ -1195,7 +1203,7 @@ struct wiringPiNodeStruct *wiringPiNewNode (int pinBase, int numPins)
 
 	node = (struct wiringPiNodeStruct *)calloc (sizeof (struct wiringPiNodeStruct), 1) ;	// calloc zeros
 	if (node == NULL)
-		(void)wiringPiFailure (WPI_FATAL, "wiringPiNewNode: Unable to allocate memory: %s\n", strerror (errno)) ;
+		msg (MSG_ERR, "wiringPiNewNode: Unable to allocate memory: %s\n", strerror (errno)) ;
 
 	node->pinBase		= pinBase ;
 	node->pinMax		= pinBase + numPins - 1 ;
@@ -1311,7 +1319,8 @@ int wiringPiSetup (void)
 /*----------------------------------------------------------------------------*/
 int wiringPiSetupGpio (void)
 {
-	(void)wiringPiSetup ();
+	if (wiringPiSetup () < 0)
+		return -1;
 
 	if (wiringPiDebug)
 		printf ("wiringPi: wiringPiSetupGpio called\n") ;
@@ -1331,7 +1340,8 @@ int wiringPiSetupGpio (void)
 /*----------------------------------------------------------------------------*/
 int wiringPiSetupPhys (void)
 {
-	(void)wiringPiSetup () ;
+	if (wiringPiSetup () < 0)
+		return -1;
 
 	if (wiringPiDebug)
 		printf ("wiringPi: wiringPiSetupPhys called\n") ;
@@ -1369,7 +1379,8 @@ int wiringPiSetupSys (void)
 	int pin ;
 	char fName [128] ;
 
-	(void)wiringPiSetup();
+	if (wiringPiSetup () < 0)
+		return -1;
 
 	if (wiringPiDebug)
 		printf ("wiringPi: wiringPiSetupSys called\n");
