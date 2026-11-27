@@ -369,8 +369,9 @@ static int pwmRelease (int pin) {
 		return -1;
 	}
 
-	sprintf(pwmUnexport, "%d", (pwmPin % 2));
-	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, (pwmPin % 2));
+	/* one channel per rockchip pwmchip (npwm = 1), as in pwmSetup */
+	sprintf(pwmUnexport, "%d", 0);
+	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, 0);
 	if ((pwm = opendir(pwmPinPath[pwmPin])) != NULL) {
 		inputToSysNode(pwmPinPath[pwmPin], "enable", "0");
 		inputToSysNode(sysPwmPath, "unexport", pwmUnexport);
@@ -472,11 +473,6 @@ static int setIomuxMode (int pin, int mode)
 			break;
 	}
 
-	if (mode == M2_FUNC_PWM) {
-		bank = 1;
-		regOffset = M2_BUS_IOC_OFFSET;
-	}
-
 	regOffset += (bank * 0x8) + (group * 0x2);
 	regOffset += (groupOffset / 4 == 0) ? 0x0 : 0x1;
 	data = *(grf[(bank != 0)] + regOffset);
@@ -489,10 +485,20 @@ static int setIomuxMode (int pin, int mode)
 		*(grf[bank != 0] + regOffset) = data;
 		break;
 	case M2_FUNC_PWM: // gpio0_D0, gpio3_B2/D0, gpio4_B3: 4'h1011
+		if (bank == 0) {
+			// gpio0_B4~D7: PMU2 4'h1000 hands the pin to the BUS_IOC GPIO0 mux
+			data &= ~(0xf << ((groupOffset % 4) * 4));
+			data |= (0x8 << ((groupOffset % 4) * 4));
+			data |= (0xf << ((groupOffset % 4) * 4 + 16)); // write_mask
+			*(grf[0] + regOffset) = data;
+			regOffset -= M2_PMU2_IOC_OFFSET;
+			data = *(grf[1] + regOffset);
+		}
+		// BUS_IOC + bank * 0x20 + group * 0x8 (+ 0x4)
 		data |= (0xb << ((groupOffset % 4) * 4));
 		data &= ~(0x4 << ((groupOffset % 4) * 4));
 		data |= (0xf << ((groupOffset % 4) * 4 + 16)); // write_mask
-		*(grf[bank] + regOffset) = data;
+		*(grf[1] + regOffset) = data;
 		break;
 	default:
 		break;
@@ -594,14 +600,19 @@ static int _getDrive(int pin)
 			regOffset = M2_VCCIO1_4_IOC_DS_OFFSET;
 			break;
 		case 2:
-			regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
+			// GPIO2_A0~A3, GPIO2_D0~D7: EMMC_IOC
+			if (group == 3 || (group == 0 && groupOffset < 4)) {
+				regOffset = M2_EMMC_IOC_DS_OFFSET;
+				break;
+			}
 			__attribute__((fallthrough));
 		case 3:
+			regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
 			break;
 		case 4:
 			if (group < 3) {
 				regOffset = M2_VCCIO6_IOC_DS_OFFSET;
-				if (pin >= 146 && pin <= 150) {
+				if (pin >= 146 && pin <= 151) {	/* GPIO4_C2 ~ GPIO4_C7 */
 					regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
 				}
 			}
@@ -675,14 +686,19 @@ static int _setDrive(int pin, int value)
 			regOffset = M2_VCCIO1_4_IOC_DS_OFFSET;
 			break;
 		case 2:
-			regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
+			// GPIO2_A0~A3, GPIO2_D0~D7: EMMC_IOC
+			if (group == 3 || (group == 0 && groupOffset < 4)) {
+				regOffset = M2_EMMC_IOC_DS_OFFSET;
+				break;
+			}
 			__attribute__((fallthrough));
 		case 3:
+			regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
 			break;
 		case 4:
 			if (group < 3) {
 				regOffset = M2_VCCIO6_IOC_DS_OFFSET;
-				if (pin >= 146 && pin <= 150) {
+				if (pin >= 146 && pin <= 151) {	/* GPIO4_C2 ~ GPIO4_C7 */
 					regOffset = M2_VCCIO3_5_IOC_DS_OFFSET;
 				}
 			}
@@ -700,7 +716,7 @@ static int _setDrive(int pin, int value)
 
 	data = *(grf[(bank != 0)] + regOffset);
 	data |= (0x7777 << 16);
-	data = (data >> ((groupOffset % 4) * 4)) & 0x7;
+	data &= ~(0x7 << ((groupOffset % 4) * 4));
 
 	switch (value) {
 		case 0:
@@ -722,7 +738,7 @@ static int _setDrive(int pin, int value)
 			data |= (M2_DS_LEVEL_5 << ((groupOffset % 4) * 4));
 			break;
 		default:
-			break;
+			return -1;
 	}
 
 	*(grf[(bank != 0)] + regOffset) = data;
@@ -805,13 +821,18 @@ static int _getPUPD (int pin)
 
 	switch (bank) {
 		case 0:
-			regOffset = (pin < 12 ? M2_PMU1_IOC_PUPD_OFFSET : M2_PMU2_IOC_PUPD_OFFSET);
+			// pull: PMU1 holds GPIO0_A0~B4, PMU2 GPIO0_B5~D7
+			regOffset = (pin < 13 ? M2_PMU1_IOC_PUPD_OFFSET : M2_PMU2_IOC_PUPD_OFFSET);
 			break;
 		case 1:
 			regOffset = M2_VCCIO1_4_IOC_PUPD_OFFSET;
 			break;
 		case 2:
-			regOffset = 0;
+			// GPIO2_A0~A3, GPIO2_D0~D7: EMMC_IOC
+			if (group == 3 || (group == 0 && groupOffset < 4)) {
+				regOffset = M2_EMMC_IOC_PUPD_OFFSET;
+				break;
+			}
 			__attribute__((fallthrough));
 		case 3:
 			regOffset = M2_VCCIO3_5_IOC_PUPD_OFFSET;
@@ -819,7 +840,7 @@ static int _getPUPD (int pin)
 		case 4:
 			if (group < 3) {
 				regOffset = M2_VCCIO6_IOC_PUPD_OFFSET;
-				if (pin >= 146 && pin <= 150) {
+				if (pin >= 146 && pin <= 151) {	/* GPIO4_C2 ~ GPIO4_C7 */
 					regOffset = M2_VCCIO3_5_IOC_PUPD_OFFSET;
 				}
 			}
@@ -866,8 +887,9 @@ static int _pullUpDnControl (int pin, int pud)
 
 	switch (bank) {
 		case 0:
+			// pull: PMU1 holds GPIO0_A0~B4, PMU2 GPIO0_B5~D7
 			regOffset = M2_PMU1_IOC_PUPD_OFFSET;
-			if (pin >=12) {
+			if (pin >= 13) {
 				regOffset = M2_PMU2_IOC_PUPD_OFFSET;
 			}
 			break;
@@ -875,7 +897,11 @@ static int _pullUpDnControl (int pin, int pud)
 			regOffset = M2_VCCIO1_4_IOC_PUPD_OFFSET;
 			break;
 		case 2:
-			regOffset = 0;
+			// GPIO2_A0~A3, GPIO2_D0~D7: EMMC_IOC
+			if (group == 3 || (group == 0 && groupOffset < 4)) {
+				regOffset = M2_EMMC_IOC_PUPD_OFFSET;
+				break;
+			}
 			__attribute__((fallthrough));
 		case 3:
 			regOffset = M2_VCCIO3_5_IOC_PUPD_OFFSET;
@@ -883,7 +909,7 @@ static int _pullUpDnControl (int pin, int pud)
 		case 4:
 			if (group < 3) {
 				regOffset = M2_VCCIO6_IOC_PUPD_OFFSET;
-				if (pin >= 146 && pin <= 150) {
+				if (pin >= 146 && pin <= 151) {	/* GPIO4_C2 ~ GPIO4_C7 */
 					regOffset = M2_VCCIO3_5_IOC_PUPD_OFFSET;
 				}
 			}
@@ -1070,10 +1096,10 @@ static int _digitalWriteByte (const unsigned int value)
 		return -1;
 	}
 
-	setClkState(GPIO_SIZE * 0, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 1, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 3, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 4, M2_CLK_ENABLE);
+	setClkState(0, M2_CLK_ENABLE);
+	setClkState(1, M2_CLK_ENABLE);
+	setClkState(3, M2_CLK_ENABLE);
+	setClkState(4, M2_CLK_ENABLE);
 
 	/* Read data register */
 	gpio0.wvalue = *(gpio[0] + M2_GPIO_GET_OFFSET);
@@ -1118,10 +1144,10 @@ static unsigned int _digitalReadByte (void)
 		return	-1;
 	}
 
-	setClkState(GPIO_SIZE * 0, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 1, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 3, M2_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 4, M2_CLK_ENABLE);
+	setClkState(0, M2_CLK_ENABLE);
+	setClkState(1, M2_CLK_ENABLE);
+	setClkState(3, M2_CLK_ENABLE);
+	setClkState(4, M2_CLK_ENABLE);
 
 	/* Read data register */
 	gpio0.wvalue = *(gpio[0] + M2_GPIO_GET_OFFSET);

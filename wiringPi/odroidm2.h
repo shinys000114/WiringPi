@@ -64,15 +64,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 /* GPIO1_A0:GPIO1_D7 (PUPD/DS) */
 #define M2_VCCIO1_4_IOC_PUPD_OFFSET (0x1100 >> 2) // 0x110 -> 0x100 to unify the operations
 #define M2_VCCIO1_4_IOC_DS_OFFSET (0x1000 >> 2) // 0x20 -> 0x00 to unify the operations
-/* GPIO2_A4:GPIO3_D7, GPIO4_C2:GPIO4_C6 (PUPD/DS) */
+/* GPIO2_A4:GPIO2_C7, GPIO3_A0:GPIO3_D7, GPIO4_C2:GPIO4_C7 (PUPD/DS) */
 #define M2_VCCIO3_5_IOC_PUPD_OFFSET (0x2100 >> 2) // 0x120 -> 0x100
 #define M2_VCCIO3_5_IOC_DS_OFFSET (0x2000 >> 2) // 0x44 -> 0x00 to unify the operations
 /* GPIO4_D0:GPIO4_D7 (PUPD/DS) */
-#define M2_VCCIO2_IOC_PUPD_OFFSET (0x3100 >> 2) // 0x14c -> 0x140 to unify the operations
-#define M2_VCCIO2_IOC_DS_OFFSET (0x3018 >> 2) // 0x98 -> 0x18 to unify the operations
+#define M2_VCCIO2_IOC_PUPD_OFFSET (0x3100 >> 2) // 0x14c -> 0x100 to unify the operations
+#define M2_VCCIO2_IOC_DS_OFFSET (0x3000 >> 2) // 0x98 -> 0x00 to unify the operations
 /* GPIO4_A0:GPIO4_C1 (PUPD/DS) */
-#define M2_VCCIO6_IOC_PUPD_OFFSET (0x4130 >> 2) // 0x140 -> 0x130
+#define M2_VCCIO6_IOC_PUPD_OFFSET (0x4100 >> 2) // 0x140 -> 0x100 to unify the operations
 #define M2_VCCIO6_IOC_DS_OFFSET (0x4000 >> 2) // 0x80 -> 0x00 to unify the operations
+/* GPIO2_A0:GPIO2_A3, GPIO2_D0:GPIO2_D7 (PUPD/DS) */
+#define M2_EMMC_IOC_PUPD_OFFSET (0x5100 >> 2) // 0x120 -> 0x100 to unify the operations
+#define M2_EMMC_IOC_DS_OFFSET (0x5000 >> 2) // 0x40 -> 0x00 to unify the operations
 
 /* GPIO[0] */
 #define M2_GPIO_0_BASE	0xFD8A0000
