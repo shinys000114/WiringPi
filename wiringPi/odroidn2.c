@@ -571,7 +571,8 @@ static int _pinMode (int pin, int mode)
 	fsel	= gpioToGPFSELReg(pin);
 	mux	= gpioToMuxReg(pin);
 	shift	= gpioToShiftReg (pin);
-	target	= shift * 4;
+	/* 8 pins of 4 bits per mux register (gpioToMuxReg picks the register) */
+	target	= (shift % 8) * 4;
 
 	switch (mode) {
 	case	INPUT:
