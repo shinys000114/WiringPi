@@ -112,6 +112,9 @@ int softToneCreate (int pin)
   int res ;
   pthread_t myThread ;
 
+  if (pin < 0 || pin >= MAX_PINS)
+    return -1 ;
+
   pinMode      (pin, OUTPUT) ;
   digitalWrite (pin, LOW) ;
 
@@ -140,6 +143,9 @@ int softToneCreate (int pin)
 
 void softToneStop (int pin)
 {
+  if (pin < 0 || pin >= MAX_PINS)
+    return ;
+
   if (threads [pin] != 0)
   {
 #ifdef ANDROID
