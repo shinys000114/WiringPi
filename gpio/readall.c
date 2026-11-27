@@ -77,6 +77,17 @@ static const char *pupd [] =
 	"DSBLD", "P/U", "P/D"
 } ;
 
+// getAlt()/getPUPD() return -1 on error, or values past the tables
+static const char *altName (int alt)
+{
+	return (alt >= 0 && alt < (int)(sizeof(alts) / sizeof(alts[0]))) ? alts[alt] : "-";
+}
+
+static const char *pupdName (int pud)
+{
+	return (pud >= 0 && pud < (int)(sizeof(pupd) / sizeof(pupd[0]))) ? pupd[pud] : "-";
+}
+
 /*----------------------------------------------------------------------------*/
 static const int physToWpi [64] =
 {
@@ -878,7 +889,7 @@ static void readallPhys(int model, int UNU rev, int physPin, const char *physNam
 		else
 			pin = physToWpi [physPin];
 
-		printf (" | %4s", alts [getAlt (pin)]) ;
+		printf (" | %4s", altName (getAlt (pin))) ;
 		printf (" | %d", digitalRead (pin)) ;
 
 		// GPIO pin drive strength, pu/pd
@@ -889,7 +900,7 @@ static void readallPhys(int model, int UNU rev, int physPin, const char *physNam
 				break;
 			case MODEL_ODROID_C1:
 			case MODEL_ODROID_C2:
-				printf (" |    | %5s", pupd[getPUPD(pin)]);
+				printf (" |    | %5s", pupdName (getPUPD (pin)));
 				break;
 			case MODEL_ODROID_XU3:
 			case MODEL_ODROID_N2:
@@ -898,7 +909,7 @@ static void readallPhys(int model, int UNU rev, int physPin, const char *physNam
 			case MODEL_ODROID_M1S:
 			case MODEL_ODROID_M2:
 			case MODEL_ODROID_C5:
-				printf (" | %2d | %5s", getDrive(pin), pupd[getPUPD(pin)]);
+				printf (" | %2d | %5s", getDrive(pin), pupdName (getPUPD (pin)));
 				break;
 			default:
 				break;
@@ -934,7 +945,7 @@ static void readallPhys(int model, int UNU rev, int physPin, const char *physNam
 				break;
 			case MODEL_ODROID_C1:
 			case MODEL_ODROID_C2:
-				printf (" | %-5s |   ", pupd[getPUPD(pin)]);
+				printf (" | %-5s |   ", pupdName (getPUPD (pin)));
 				break;
 			case MODEL_ODROID_XU3:
 			case MODEL_ODROID_N2:
@@ -943,14 +954,14 @@ static void readallPhys(int model, int UNU rev, int physPin, const char *physNam
 			case MODEL_ODROID_M1S:
 			case MODEL_ODROID_M2:
 			case MODEL_ODROID_C5:
-				printf (" | %-5s | %-2d", pupd[getPUPD(pin)], getDrive(pin));
+				printf (" | %-5s | %-2d", pupdName (getPUPD (pin)), getDrive(pin));
 				break;
 			default:
 				break;
 			}
 		}
 		printf(" | %d", digitalRead (pin));
-		printf(" | %-4s", alts [getAlt (pin)]);
+		printf(" | %-4s", altName (getAlt (pin)));
 	}
 
 	// GPIO pin name
@@ -1044,14 +1055,14 @@ static void readallPhysHC4(int model, int UNU rev, int physPin, const char *phys
 		else
 			pin = physToWpiHC4 [physPin];
 
-		printf (" | %4s", alts [getAlt (pin)]) ;
+		printf (" | %4s", altName (getAlt (pin))) ;
 		printf (" | %d", digitalRead (pin)) ;
 
 		// GPIO pin drive strength, pu/pd
 		if (isAll == TRUE) {
 			switch (model) {
 			case MODEL_ODROID_HC4:
-				printf (" | %2d | %5s", getDrive(pin), pupd[getPUPD(pin)]);
+				printf (" | %2d | %5s", getDrive(pin), pupdName (getPUPD (pin)));
 				break;
 			default:
 				break;

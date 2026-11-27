@@ -29,6 +29,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -150,6 +151,40 @@ static void changeOwner (char *cmd, char *file)
 	}
 }
 
+// udev makes exported gpioN attributes group-writable asynchronously
+static FILE *fopenGpioAttr (const char *fName)
+{
+	FILE *fd ;
+	int tries ;
+
+	for (tries = 50 ; ; --tries) {	// up to ~5s, like wiringPiISR()
+		if ((fd = fopen (fName, "w")) != NULL || errno != EACCES || tries == 0)
+			return fd ;	// errno from the last fopen is kept for strerror()
+		usleep (100000) ;
+	}
+}
+
+/*
+ * parseNum:
+ *	Strict decimal parse of a pin/value argument (atoi turns typos into 0)
+ *********************************************************************************
+ */
+static int parseNum (const char *prog, const char *s)
+{
+	char *end ;
+	long v ;
+
+	errno = 0 ;
+	v = strtol (s, &end, 10) ;
+	while (isspace ((unsigned char)*end))	// atoi() took "7\n" as well
+		++end ;
+	if (errno || end == s || *end != '\0' || v < INT_MIN || v > INT_MAX) {
+		fprintf (stderr, "%s: invalid number: %s\n", prog, s) ;
+		exit (1) ;
+	}
+	return (int)v ;
+}
+
 /*
  * doLoad:
  *	Load either the spi or i2c modules and change device ownerships, etc.
@@ -196,7 +231,7 @@ static void doUnLoad (int UNU argc, char *argv [])
  */
 static void doI2Cdetect (UNU int argc, char *argv [])
 {
-	int model, rev, mem, maker, overVolted, port;
+	int model, rev, mem, maker, overVolted, port = -1;
 	char *c, *command ;
 
 	piBoardId(&model, &rev, &mem, &maker, &overVolted);
@@ -221,13 +256,20 @@ static void doI2Cdetect (UNU int argc, char *argv [])
 	case MODEL_ODROID_N2:
 	case MODEL_ODROID_C4:
 	case MODEL_ODROID_HC4:
+	case MODEL_ODROID_M1:
 		if (cmpKernelVersion(KERN_NUM_TO_REVISION, 4, 9, 230))
 			port = 0;
 		else
 			port = 2;
 		break;
-	default:
+	case MODEL_ODROID_M1S:
+	case MODEL_ODROID_M2:
+	case MODEL_ODROID_C5:
+		port = 0;
 		break;
+	default:
+		fprintf (stderr, "%s: i2cdetect: unsupported board\n", argv [0]) ;
+		return ;
 	}
 
 	if ((c = findExecutable (I2CDETECT)) == NULL) {
@@ -278,12 +320,14 @@ static void doExports (UNU int argc, UNU char *argv [])
 		}
 		printf ("%4d: ", i) ;
 
-		if ((l = read (fd, buf, 16)) == 0)
-			sprintf (buf, "%s", "?") ;
-
-		buf [l] = 0 ;
-		if ((buf [strlen (buf) - 1]) == '\n')
-			buf [strlen (buf) - 1] = 0 ;
+		l = read (fd, buf, sizeof (buf) - 1) ;
+		if (l <= 0)
+			strcpy (buf, "?") ;
+		else {
+			buf [l] = 0 ;
+			if (buf [l - 1] == '\n')
+				buf [l - 1] = 0 ;
+		}
 		printf ("%-3s", buf) ;
 		close (fd) ;
 
@@ -294,12 +338,14 @@ static void doExports (UNU int argc, UNU char *argv [])
 			continue ;
 		}
 
-		if ((l = read (fd, buf, 16)) == 0)
-			sprintf (buf, "%s", "?") ;
-
-		buf [l] = 0 ;
-		if ((buf [strlen (buf) - 1]) == '\n')
-			buf [strlen (buf) - 1] = 0 ;
+		l = read (fd, buf, sizeof (buf) - 1) ;
+		if (l <= 0)
+			strcpy (buf, "?") ;
+		else {
+			buf [l] = 0 ;
+			if (buf [l - 1] == '\n')
+				buf [l - 1] = 0 ;
+		}
 		printf ("  %s", buf) ;
 		close (fd) ;
 
@@ -310,12 +356,14 @@ static void doExports (UNU int argc, UNU char *argv [])
 			continue ;
 		}
 
-		if ((l = read (fd, buf, 16)) == 0)
-			sprintf (buf, "%s", "?") ;
-
-		buf [l] = 0 ;
-		if ((buf [strlen (buf) - 1]) == '\n')
-			buf [strlen (buf) - 1] = 0 ;
+		l = read (fd, buf, sizeof (buf) - 1) ;
+		if (l <= 0)
+			strcpy (buf, "?") ;
+		else {
+			buf [l] = 0 ;
+			if (buf [l - 1] == '\n')
+				buf [l - 1] = 0 ;
+		}
 		printf ("  %-8s\n", buf) ;
 		close (fd) ;
 	}
@@ -340,7 +388,7 @@ void doExport (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin  = atoi (argv [2]) ;
+	pin  = parseNum (argv [0], argv [2]) ;
 	mode = argv [3] ;
 
 	if ((fd = fopen ("/sys/class/gpio/export", "w")) == NULL) {
@@ -352,7 +400,7 @@ void doExport (int argc, char *argv [])
 	fclose (fd) ;
 
 	sprintf (fName, "/sys/class/gpio/gpio%d/direction", pin) ;
-	if ((fd = fopen (fName, "w")) == NULL) {
+	if ((fd = fopenGpioAttr (fName)) == NULL) {
 		fprintf (stderr, "%s: Unable to open GPIO direction interface for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
 		exit (1) ;
 	}
@@ -369,7 +417,10 @@ void doExport (int argc, char *argv [])
 		fprintf (stderr, "%s: Invalid mode: %s. Should be in, out, high or low\n", argv [1], mode) ;
 		exit (1) ;
 	}
-	fclose (fd) ;
+	if (fclose (fd) != 0) {
+		fprintf (stderr, "%s: Unable to set direction for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
+		exit (1) ;
+	}
 
 	// Change ownership so the current user can actually use it
 	sprintf (fName, "/sys/class/gpio/gpio%d/value", pin) ;
@@ -400,7 +451,7 @@ void doWfi (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin  = atoi (argv [2]) ;
+	pin  = parseNum (argv [0], argv [2]) ;
 
 	if      (strcasecmp (argv [3], "rising")  == 0)	mode = INT_EDGE_RISING ;
 	else if (strcasecmp (argv [3], "falling") == 0)	mode = INT_EDGE_FALLING ;
@@ -435,15 +486,15 @@ void doEdge (int argc, char *argv [])
 	char *mode ;
 	char fName [128] ;
 
-	// Reset gpio sysfs
-	doUnexport(3, argv);
-
 	if (argc != 4) {
 		fprintf (stderr, "Usage: %s edge pin mode\n", argv [0]) ;
 		exit (1) ;
 	}
 
-	pin  = atoi (argv [2]) ;
+	// Reset gpio sysfs
+	doUnexport(3, argv);
+
+	pin  = parseNum (argv [0], argv [2]) ;
 	mode = argv [3] ;
 
 	// Export the pin and set direction to input
@@ -455,15 +506,18 @@ void doEdge (int argc, char *argv [])
 	fclose (fd) ;
 
 	sprintf (fName, "/sys/class/gpio/gpio%d/direction", pin) ;
-	if ((fd = fopen (fName, "w")) == NULL) {
+	if ((fd = fopenGpioAttr (fName)) == NULL) {
 		fprintf (stderr, "%s: Unable to open GPIO direction interface for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
 		exit (1) ;
 	}
 	fprintf (fd, "in\n") ;
-	fclose (fd) ;
+	if (fclose (fd) != 0) {
+		fprintf (stderr, "%s: Unable to set direction for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
+		exit (1) ;
+	}
 
 	sprintf (fName, "/sys/class/gpio/gpio%d/edge", pin) ;
-	if ((fd = fopen (fName, "w")) == NULL) {
+	if ((fd = fopenGpioAttr (fName)) == NULL) {
 		fprintf (stderr, "%s: Unable to open GPIO edge interface for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
 		exit (1) ;
 	}
@@ -484,7 +538,10 @@ void doEdge (int argc, char *argv [])
 	sprintf (fName, "/sys/class/gpio/gpio%d/edge", pin) ;
 	changeOwner (argv [0], fName) ;
 
-	fclose (fd) ;
+	if (fclose (fd) != 0) {
+		fprintf (stderr, "%s: Unable to set edge for pin %d: %s\n", argv [0], pin, strerror (errno)) ;
+		exit (1) ;
+	}
 }
 
 
@@ -505,7 +562,7 @@ void doUnexport (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin = atoi (argv [2]) ;
+	pin = parseNum (argv [0], argv [2]) ;
 
 	if ((fd = fopen ("/sys/class/gpio/unexport", "w")) == NULL) {
 		fprintf (stderr, "%s: Unable to open GPIO export interface\n", argv [0]) ;
@@ -556,7 +613,7 @@ void doMode (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin  = atoi (argv [2]) ;
+	pin  = parseNum (argv [0], argv [2]) ;
 	mode = argv [3] ;
 
 	if      (strcasecmp (mode, "in")      == 0) pinMode         (pin, INPUT) ;
@@ -590,8 +647,8 @@ static void doDrive (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin = atoi (argv [2]) ;
-	val = atoi (argv [3]) ;
+	pin = parseNum (argv [0], argv [2]) ;
+	val = parseNum (argv [0], argv [3]) ;
 
 	setDrive (pin, val) ;
 }
@@ -611,14 +668,14 @@ static void doWrite (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin = atoi (argv [2]) ;
+	pin = parseNum (argv [0], argv [2]) ;
 
-	if      ((strcasecmp (argv [3], "up") == 0) || (strcasecmp (argv [3], "on") == 0))
+	if      ((strcasecmp (argv [3], "up") == 0) || (strcasecmp (argv [3], "on") == 0) || (strcasecmp (argv [3], "high") == 0))
 		val = 1 ;
-	else if ((strcasecmp (argv [3], "down") == 0) || (strcasecmp (argv [3], "off") == 0))
+	else if ((strcasecmp (argv [3], "down") == 0) || (strcasecmp (argv [3], "off") == 0) || (strcasecmp (argv [3], "low") == 0))
 		val = 0 ;
 	else
-		val = atoi (argv [3]) ;
+		val = parseNum (argv [0], argv [3]) ;
 
 	if (val == 0)
 		digitalWrite (pin, LOW) ;
@@ -635,12 +692,17 @@ static void doWrite (int argc, char *argv [])
 static void doWriteByte (int argc, char *argv [])
 {
 	int val ;
+	char *end ;
 
 	if (argc != 3) {
 		fprintf (stderr, "Usage: %s wb value\n", argv [0]) ;
 		exit (1) ;
 	}
-	val = (int)strtol (argv [2], NULL, 0) ;
+	val = (int)strtol (argv [2], &end, 0) ;
+	if ((end == argv [2]) || (*end != '\0')) {
+		fprintf (stderr, "%s: invalid value: %s\n", argv [0], argv [2]) ;
+		exit (1) ;
+	}
 
 	digitalWriteByte (val) ;
 }
@@ -683,10 +745,14 @@ void doRead (int argc, char *argv [])
 		fprintf (stderr, "Usage: %s read pin\n", argv [0]) ;
 		exit (1) ;
 	}
-	pin = atoi (argv [2]) ;
+	pin = parseNum (argv [0], argv [2]) ;
 	val = digitalRead (pin) ;
+	if (val < 0) {
+		fprintf (stderr, "%s: read: pin %d is not available\n", argv [0], pin) ;
+		exit (1) ;
+	}
 
-	printf ("%s\n", val == 0 ? "0" : "1") ;
+	printf ("%d\n", val ? 1 : 0) ;
 }
 
 
@@ -702,7 +768,7 @@ void doAread (int argc, char *argv [])
 		fprintf (stderr, "Usage: %s aread pin\n", argv [0]) ;
 		exit (1) ;
 	}
-	printf ("%d\n", analogRead (atoi (argv [2]))) ;
+	printf ("%d\n", analogRead (parseNum (argv [0], argv [2]))) ;
 }
 
 
@@ -720,7 +786,7 @@ void doToggle (int argc, char *argv [])
 		fprintf (stderr, "Usage: %s toggle pin\n", argv [0]) ;
 		exit (1) ;
 	}
-	pin = atoi (argv [2]) ;
+	pin = parseNum (argv [0], argv [2]) ;
 
 	digitalWrite (pin, !digitalRead (pin)) ;
 }
@@ -741,7 +807,7 @@ void doBlink (int argc, char *argv [])
 		exit (1) ;
 	}
 
-	pin = atoi (argv [2]) ;
+	pin = parseNum (argv [0], argv [2]) ;
 
 	pinMode (pin, OUTPUT) ;
 	for (;;) {
@@ -764,8 +830,8 @@ void doPwm (int argc, char *argv [])
 		fprintf (stderr, "Usage: %s pwm <pin> <value>\n", argv [0]) ;
 		exit (1) ;
 	}
-	pin = atoi (argv [2]) ;
-	val = atoi (argv [3]) ;
+	pin = parseNum (argv [0], argv [2]) ;
+	val = parseNum (argv [0], argv [3]) ;
 
 	pwmWrite (pin, val) ;
 }
@@ -950,6 +1016,7 @@ int main (int argc, char *argv [])
 	// Check for allreadall command, force Gpio mode
 	if (strcasecmp (argv [1], "allreadall") == 0) {
 		wiringPiSetupGpio () ;
+		wpMode = MODE_GPIO ;
 		doAllReadall      () ;
 		return 0 ;
 	}
