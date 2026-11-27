@@ -290,15 +290,15 @@ static int _getModeToGpio (int mode, int pin)
 		break;
 	/* Native gpio number for sysfs */
 	case	MODE_GPIO_SYS:
-		retPin = lib->sysFds[pin] != -1 ? pin : -1;
+		retPin = (pin >= 0 && pin < 256 && lib->sysFds[pin] != -1) ? pin : -1;
 		break;
 	/* wiringPi number */
 	case	MODE_PINS:
-		retPin = pin < 64 ? pinToGpio[pin] : -1;
+		retPin = (pin >= 0 && pin < 64) ? pinToGpio[pin] : -1;
 		break;
 	/* header pin number */
 	case	MODE_PHYS:
-		retPin = pin < 64 ? phyToGpio[pin] : -1;
+		retPin = (pin >= 0 && pin < 64) ? phyToGpio[pin] : -1;
 		break;
 	default	:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -325,6 +325,10 @@ static int _pinMode (int pin, int mode)
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
 		return -1;
 
+	/* native gpio outside the GPIOX/Y/DV banks has no registers here */
+	if (gpioToShiftReg(pin) < 0)
+		return -1;
+
 	softPwmStop  (origPin);
 	softToneStop (origPin);
 
@@ -348,10 +352,12 @@ static int _pinMode (int pin, int mode)
 		_pullUpDnControl(origPin, PUD_DOWN);
 		break;
 	case	SOFT_PWM_OUTPUT:
-		softPwmCreate (origPin, 0, 100);
+		if (softPwmCreate (origPin, 0, 100) != 0)
+			return -1;
 		break;
 	case	SOFT_TONE_OUTPUT:
-		softToneCreate (origPin);
+		if (softToneCreate (origPin) != 0)
+			return -1;
 		break;
 	default:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -511,6 +517,10 @@ static int _getPUPD (int pin)
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
 		return -1;
 
+	/* native gpio outside the GPIOX/Y/DV banks has no registers here */
+	if (gpioToShiftReg(pin) < 0)
+		return -1;
+
 	puen  = gpioToPUENReg(pin);
 	pupd  = gpioToPUPDReg(pin);
 	shift = gpioToShiftReg(pin);
@@ -530,6 +540,10 @@ static int _pullUpDnControl (int pin, int pud)
 		return -1;
 
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
+		return -1;
+
+	/* native gpio outside the GPIOX/Y/DV banks has no registers here */
+	if (gpioToShiftReg(pin) < 0)
 		return -1;
 
 	shift = gpioToShiftReg(pin);
@@ -558,7 +572,7 @@ static int _digitalRead (int pin)
 	char c ;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] == -1)
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
 			return -1;
 
 		lseek	(lib->sysFds[pin], 0L, SEEK_SET);
@@ -573,6 +587,10 @@ static int _digitalRead (int pin)
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
 		return	-1;
 
+	/* native gpio outside the GPIOX/Y/DV banks has no registers here */
+	if (gpioToShiftReg(pin) < 0)
+		return -1;
+
 	if ((*(gpio + gpioToGPLEVReg(pin)) & (1 << gpioToShiftReg(pin))) != 0)
 		return HIGH ;
 	else
@@ -583,19 +601,21 @@ static int _digitalRead (int pin)
 static int _digitalWrite (int pin, int value)
 {
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] != -1) {
-			if (value == LOW) {
-				if (write(lib->sysFds[pin], "0\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			} else {
-				if (write(lib->sysFds[pin], "1\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			}
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
+			return -1;
+
+		if (write(lib->sysFds[pin], (value == LOW) ? "0\n" : "1\n", 2) < 0) {
+			msg(MSG_WARN, "%s: Failed with writing to sysfs GPIO node. \n", __func__);
+			return -1;
 		}
-		return -1;
+		return 0;
 	}
 
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
+		return -1;
+
+	/* native gpio outside the GPIOX/Y/DV banks has no registers here */
+	if (gpioToShiftReg(pin) < 0)
 		return -1;
 
 	if (value == LOW)
@@ -655,21 +675,21 @@ static int _digitalWriteByte (const unsigned int value)
 	gpiox.wvalue = *(gpio + C2_GPIOX_INP_REG_OFFSET);
 
 	/* Wiring PI GPIO0 = C1 GPIOX.19 */
-	gpiox.bits.bit19 = (value & 0x01);
+	gpiox.bits.bit19 = !!(value & 0x01);
 	/* Wiring PI GPIO1 = C1 GPIOX.10 */
-	gpiox.bits.bit10 = (value & 0x02);
+	gpiox.bits.bit10 = !!(value & 0x02);
 	/* Wiring PI GPIO2 = C1 GPIOX.11 */
-	gpiox.bits.bit11 = (value & 0x04);
+	gpiox.bits.bit11 = !!(value & 0x04);
 	/* Wiring PI GPIO3 = C1 GPIOX.9 */
-	gpiox.bits.bit9 = (value & 0x08);
+	gpiox.bits.bit9 = !!(value & 0x08);
 	/* Wiring PI GPIO4 = C1 GPIOX.8 */
-	gpiox.bits.bit8 = (value & 0x10);
+	gpiox.bits.bit8 = !!(value & 0x10);
 	/* Wiring PI GPIO5 = C1 GPIOX.5 */
-	gpiox.bits.bit5 = (value & 0x20);
+	gpiox.bits.bit5 = !!(value & 0x20);
 	/* Wiring PI GPIO6 = C1 GPIOX.3 */
-	gpiox.bits.bit3 = (value & 0x40);
+	gpiox.bits.bit3 = !!(value & 0x40);
 	/* Wiring PI GPIO7 = C1 GPIOX.21 */
-	gpiox.bits.bit21 = (value & 0x80);
+	gpiox.bits.bit21 = !!(value & 0x80);
 
 	*(gpio + C2_GPIOX_OUTP_REG_OFFSET) = gpiox.wvalue;
 

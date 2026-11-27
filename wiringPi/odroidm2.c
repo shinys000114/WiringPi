@@ -203,6 +203,7 @@ static int	setIomuxMode 	(int pin, int mode);
 /*----------------------------------------------------------------------------*/
 // Function of pwm define
 /*----------------------------------------------------------------------------*/
+static int	pinToPwmIndex	(int pin);
 static int	pinToSysPwmPath	(int pin);
 static int	pwmSetup (int pin);
 static int	pwmRelease (int pin);
@@ -250,6 +251,24 @@ static int gpioToShiftRegBy16 (int pin)
 }
 /*----------------------------------------------------------------------------*/
 //
+// pin number in the current mode to the wiringPi index of pinToPwm/pinToPwmNum
+//
+/*----------------------------------------------------------------------------*/
+static int pinToPwmIndex (int pin)
+{
+	int gpioPin, i;
+
+	if ((gpioPin = _getModeToGpio(lib->mode, pin)) < 0)
+		return -1;
+
+	for (i = 0; i < 64; i++)
+		if (pinToGpio[i] == gpioPin)
+			return i;
+
+	return -1;
+}
+/*----------------------------------------------------------------------------*/
+//
 // config pwm sys path. "/sys/class/pwm/pwmchip?"
 //
 /*----------------------------------------------------------------------------*/
@@ -262,6 +281,8 @@ static int pinToSysPwmPath (int pin)
 
 	memset(pwmLinkSrc, 0, sizeof(pwmLinkSrc));
 	memset(pwmPath, 0, sizeof(pwmPath));
+	/* don't keep the pwmchip found for a previous pin */
+	sysPwmPath[0] = '\0';
 
 	pwmGroup = pinToPwm[pin];
 	pwm = opendir("/sys/class/pwm");
@@ -299,12 +320,15 @@ static int pinToSysPwmPath (int pin)
 
 static int pwmSetup (int pin) {
 	char cmd[(BLOCK_SIZE * 2)];
-	int pwmPin, ret;
+	int pwmPin, ret, idx;
 
 	memset(cmd, 0, sizeof(cmd));
 	memset(pwmExport, 0, sizeof(pwmExport));
 
-	if ((ret = pinToSysPwmPath(pin)) < 0) {
+	if ((idx = pinToPwmIndex(pin)) < 0 || (pwmPin = pinToPwmNum[idx]) < 0)
+		return -1;
+
+	if ((ret = pinToSysPwmPath(idx)) < 0) {
 		perror("set pwm dtb overlays");
 		return ret;
 	}
@@ -314,7 +338,6 @@ static int pwmSetup (int pin) {
 		return -1;
 	}
 
-	pwmPin = pinToPwmNum[pin];
 	pwmClock = (M2_PWM_INTERNAL_CLK / 2);
 	sprintf(pwmExport, "%d", 0);
 	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, 0);
@@ -332,9 +355,13 @@ static int pwmSetup (int pin) {
 }
 
 static int pwmRelease (int pin) {
-	int pwmPin, ret;
+	int pwmPin, ret, idx;
 
-	if ((ret = pinToSysPwmPath(pin)) < 0) {
+	/* nothing to release on a pin without hardware PWM */
+	if ((idx = pinToPwmIndex(pin)) < 0 || (pwmPin = pinToPwmNum[idx]) < 0)
+		return 0;
+
+	if ((ret = pinToSysPwmPath(idx)) < 0) {
 		return ret;
 	}
 
@@ -342,7 +369,6 @@ static int pwmRelease (int pin) {
 		return -1;
 	}
 
-	pwmPin = pinToPwmNum[pin];
 	sprintf(pwmUnexport, "%d", (pwmPin % 2));
 	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, (pwmPin % 2));
 	if ((pwm = opendir(pwmPinPath[pwmPin])) != NULL) {
@@ -358,11 +384,13 @@ static int _getModeToGpio (int mode, int pin)
 {
 	if (pin > 255)
 		return msg(MSG_ERR, "%s : Invalid pin number %d\n", __func__, pin);
+	if (pin < 0)
+		return -1;
 
 	switch (mode) {
 	/* Native gpio number */
 	case	MODE_GPIO:
-		return	pin;
+		return	(pin < GPIO_SIZE * 5) ? pin : -1;	/* GPIO0..GPIO4, gpio[5] */
 	/* Native gpio number for sysfs */
 	case	MODE_GPIO_SYS:
 		return	lib->sysFds[pin] != -1 ? pin : -1;
@@ -477,7 +505,7 @@ static int _pinMode (int pin, int mode)
 {
 	uint32_t data, regOffset;
 	uint8_t bank, bankOffset;
-	int origPin;
+	int origPin, idx;
 
 	origPin = pin;
 
@@ -513,14 +541,21 @@ static int _pinMode (int pin, int mode)
 			*(gpio[bank] + regOffset) = data;
 			break;
 		case SOFT_PWM_OUTPUT:
-			softPwmCreate(origPin, 0, 100);
+			if (softPwmCreate(origPin, 0, 100) != 0)
+				return -1;
 			break;
 		case SOFT_TONE_OUTPUT:
-			softToneCreate(origPin);
+			if (softToneCreate(origPin) != 0)
+				return -1;
 			break;
 		case PWM_OUTPUT:
+			if ((idx = pinToPwmIndex(origPin)) < 0 || pinToPwmNum[idx] < 0) {
+				msg(MSG_WARN, "%s : pin %d has no hardware PWM\n", __func__, origPin);
+				return -1;
+			}
+			if (pwmSetup(origPin) < 0)
+				return -1;
 			setIomuxMode(origPin, M2_FUNC_PWM);
-			pwmSetup(origPin);
 			break;
 		default:
 			msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -893,7 +928,7 @@ static int _digitalRead (int pin)
 	char c;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] == -1)
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
 			return -1;
 
 		lseek(lib->sysFds[pin], 0L, SEEK_SET);
@@ -921,18 +956,23 @@ static int _digitalWrite (int pin, int value)
 	uint8_t bank, bankOffset;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] != -1) {
+		if (pin >= 0 && pin < 256 && lib->sysFds[pin] != -1) {
 			if (value == LOW) {
-				if (write (lib->sysFds[pin], "0\n", 2) < 0)
+				if (write (lib->sysFds[pin], "0\n", 2) < 0) {
 					msg(MSG_ERR,
 					"%s : %s\nEdit direction file to output mode for\n\t/sys/class/gpio/gpio%d/direction\n",
 					__func__, strerror(errno), pin + M2_GPIO_PIN_BASE);
+					return -1;
+				}
 			} else {
-				if (write (lib->sysFds[pin], "1\n", 2) < 0)
+				if (write (lib->sysFds[pin], "1\n", 2) < 0) {
 					msg(MSG_ERR,
 					"%s : %s\nEdit direction file to output mode for\n\t/sys/class/gpio/gpio%d/direction\n",
 					__func__, strerror(errno), pin + M2_GPIO_PIN_BASE);
+					return -1;
+				}
 			}
+			return 0;
 		}
 		return -1;
 	}
@@ -943,6 +983,9 @@ static int _digitalWrite (int pin, int value)
 	bank = (pin / GPIO_SIZE);
 	bankOffset = (pin - (bank * GPIO_SIZE));
 	regOffset = (bankOffset / 16 == 0 ? M2_GPIO_SET_OFFSET : M2_GPIO_SET_OFFSET + 0x01);
+
+	/* any nonzero value is HIGH; it is shifted into a write-mask register */
+	value = (value == LOW) ? LOW : HIGH;
 
 	data = *(gpio[bank] + regOffset);
 	data &= ~(1 << gpioToShiftRegBy16(pin));
@@ -956,7 +999,7 @@ static int _digitalWrite (int pin, int value)
 static int _pwmWrite (int pin, int value)
 {
 	unsigned int duty;
-	int pwmPin;
+	int pwmPin, idx;
 
 	memset(pwmDuty, 0, sizeof(pwmDuty));
 
@@ -968,9 +1011,11 @@ static int _pwmWrite (int pin, int value)
 		return -1;
 	}
 
-	pwmPin = pinToPwmNum[pin];
-	duty = ((value * 100) / pwmRange);
-	sprintf(pwmDuty, "%d", ((atoi(pwmPeriod) * duty) / 100));
+	if ((idx = pinToPwmIndex(pin)) < 0 || (pwmPin = pinToPwmNum[idx]) < 0)
+		return -1;
+	/* 64-bit products, same 1% steps */
+	duty = (unsigned int)(((uint64_t)value * 100) / pwmRange);
+	sprintf(pwmDuty, "%u", (unsigned int)(((uint64_t)atoi(pwmPeriod) * duty) / 100));
 
 	inputToSysNode(pwmPinPath[pwmPin], "duty_cycle", pwmDuty);
 
@@ -1121,8 +1166,6 @@ static void _pwmSetRange (unsigned int range)
 {
 	unsigned int freq, period;
 
-	memset(pwmPeriod, 0, sizeof(pwmPeriod));
-
 	if (lib->mode == MODE_GPIO_SYS)
 		return;
 
@@ -1132,14 +1175,16 @@ static void _pwmSetRange (unsigned int range)
 		return;
 	}
 
-	pwmRange = range;
-	if ((pwmRange < 1) || (pwmRange >= pwmClock)) {
+	/* a rejected range keeps the previous range and period */
+	if ((range < 1) || (range >= pwmClock)) {
 		printf("error : invalid value. ( < pwm freq)\n");
 		return;
 	}
+	pwmRange = range;
 
 	freq = (pwmClock / pwmRange);
 	period = (1000000000 / freq); // period: s to ns.
+	memset(pwmPeriod, 0, sizeof(pwmPeriod));
 	sprintf(pwmPeriod, "%d", period);
 
 	for (int i = 0; i < 10; i++) {
@@ -1157,6 +1202,11 @@ static void _pwmSetRange (unsigned int range)
 /*----------------------------------------------------------------------------*/
 static void _pwmSetClock (int divisor)
 {
+	if (divisor <= 0) {
+		printf("error : invalid divisor %d ( >= 1)\n", divisor);
+		return;
+	}
+
 	if (pwmClock > 0)
 		pwmClock = (pwmClock / divisor);
 	else {

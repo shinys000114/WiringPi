@@ -265,16 +265,17 @@ static int _getModeToGpio (int mode, int pin)
 	switch (mode) {
 	/* Native gpio number */
 	case	MODE_GPIO:
-		return	pin;
+		/* only the banks the register helpers can handle */
+		return	gpioToShiftReg(pin) < 0 ? -1 : pin;
 	/* Native gpio number for sysfs */
 	case	MODE_GPIO_SYS:
-		return	lib->sysFds[pin] != -1 ? pin : -1;
+		return	(pin >= 0 && pin < 256 && lib->sysFds[pin] != -1) ? pin : -1;
 	/* wiringPi number */
 	case	MODE_PINS:
-		return	pin < 64 ? pinToGpio[pin] : -1;
+		return	(pin >= 0 && pin < 64) ? pinToGpio[pin] : -1;
 	/* header pin number */
 	case	MODE_PHYS:
-		return	pin < 64 ? phyToGpio[pin] : -1;
+		return	(pin >= 0 && pin < 64) ? phyToGpio[pin] : -1;
 	default	:
 		break;
 	}
@@ -384,10 +385,12 @@ static int _pinMode (int pin, int mode)
 		_pullUpDnControl(origPin, PUD_DOWN);
 		break;
 	case	SOFT_PWM_OUTPUT:
-		softPwmCreate (origPin, 0, 100);
+		if (softPwmCreate (origPin, 0, 100) != 0)
+			return -1;
 		break;
 	case	SOFT_TONE_OUTPUT:
-		softToneCreate (origPin);
+		if (softToneCreate (origPin) != 0)
+			return -1;
 		break;
 	default:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -487,7 +490,7 @@ static int _digitalRead (int pin)
 	char c ;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] == -1)
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
 			return -1;
 
 		lseek	(lib->sysFds[pin], 0L, SEEK_SET);
@@ -512,16 +515,14 @@ static int _digitalRead (int pin)
 static int _digitalWrite (int pin, int value)
 {
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] != -1) {
-			if (value == LOW) {
-				if (write(lib->sysFds[pin], "0\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			} else {
-				if (write(lib->sysFds[pin], "1\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			}
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
+			return -1;
+
+		if (write(lib->sysFds[pin], (value == LOW) ? "0\n" : "1\n", 2) < 0) {
+			msg(MSG_WARN, "%s: Failed with writing to sysfs GPIO node. \n", __func__);
+			return -1;
 		}
-		return -1;
+		return 0;
 	}
 
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
@@ -599,19 +600,19 @@ static int _digitalWriteByte (const unsigned int value)
 	/* Wiring PI GPIO0 = XU3/4 GPA0.3 */
 	gpa0.bits.bit3 = (value & 0x01);
 	/* Wiring PI GPIO1 = XU3/4 GPA0.2 */
-	gpa0.bits.bit2 = (value & 0x02);
+	gpa0.bits.bit2 = !!(value & 0x02);
 	/* Wiring PI GPIO2 = XU3/4 GPX1.5 */
-	gpx1.bits.bit5 = (value & 0x04);
+	gpx1.bits.bit5 = !!(value & 0x04);
 	/* Wiring PI GPIO3 = XU3/4 GPX1.6 */
-	gpx1.bits.bit6 = (value & 0x08);
+	gpx1.bits.bit6 = !!(value & 0x08);
 	/* Wiring PI GPIO4 = XU3/4 GPX1.3 */
-	gpx1.bits.bit3 = (value & 0x10);
+	gpx1.bits.bit3 = !!(value & 0x10);
 	/* Wiring PI GPIO5 = XU3/4 GPX1.7 */
-	gpx1.bits.bit7 = (value & 0x20);
+	gpx1.bits.bit7 = !!(value & 0x20);
 	/* Wiring PI GPIO6 = XU3/4 GPX2.0 */
-	gpx2.bits.bit0 = (value & 0x40);
+	gpx2.bits.bit0 = !!(value & 0x40);
 	/* Wiring PI GPIO7 = XU3/4 GPX1.2 */
-	gpx1.bits.bit2 = (value & 0x80);
+	gpx1.bits.bit2 = !!(value & 0x80);
 
 	/* update data register */
 	*(gpio  + (XU3_GPIO_X1_DAT_OFFSET >> 2)) = gpx1.wvalue;

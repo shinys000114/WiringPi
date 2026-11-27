@@ -160,16 +160,17 @@ static int _getModeToGpio (int mode, int pin)
 	switch (mode) {
 	/* Native gpio number */
 	case	MODE_GPIO:
-		return	pin;
+		/* GPIO0..GPIO4 only (gpio[5]) */
+		return	(pin >= 0 && pin < 160) ? pin : -1;
 	/* Native gpio number for sysfs */
 	case	MODE_GPIO_SYS:
-		return	lib->sysFds[pin] != -1 ? pin : -1;
+		return	(pin >= 0 && pin < 256 && lib->sysFds[pin] != -1) ? pin : -1;
 	/* wiringPi number */
 	case	MODE_PINS:
-		return	pin < 64 ? pinToGpio[pin] : -1;
+		return	(pin >= 0 && pin < 64) ? pinToGpio[pin] : -1;
 	/* header pin number */
 	case	MODE_PHYS:
-		return	pin < 64 ? phyToGpio[pin] : -1;
+		return	(pin >= 0 && pin < 64) ? phyToGpio[pin] : -1;
 	default	:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
 		return	-1;
@@ -264,7 +265,7 @@ static void setIomuxMode (int pin, int mode)
 /*----------------------------------------------------------------------------*/
 static int _pinMode (int pin, int mode)
 {
-	int origPin, bank;
+	int origPin = pin, bank, ret = 0;
 	unsigned long UNU flags;
 
 	if (lib->mode == MODE_GPIO_SYS)
@@ -273,7 +274,6 @@ static int _pinMode (int pin, int mode)
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
 		return -1;
 
-	origPin = pin;
 	bank = pin / 32;
 
 	softPwmStop (origPin);
@@ -299,10 +299,12 @@ static int _pinMode (int pin, int mode)
 		_pullUpDnControl(origPin, PUD_DOWN);
 		break;
 	case SOFT_PWM_OUTPUT:
-		softPwmCreate (origPin, 0, 100);
+		if (softPwmCreate (origPin, 0, 100) != 0)
+			ret = -1;
 		break;
 	case SOFT_TONE_OUTPUT:
-		softToneCreate (origPin);
+		if (softToneCreate (origPin) != 0)
+			ret = -1;
 		break;
 	default:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -311,7 +313,7 @@ static int _pinMode (int pin, int mode)
 
 	setClkState (pin, N1_CLK_DISABLE);
 
-	return 0;
+	return ret;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -462,7 +464,7 @@ static int _digitalRead (int pin)
 	char c;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] == -1)
+		if (pin < 0 || pin > 255 || lib->sysFds[pin] == -1)
 			return -1;
 
 		lseek	(lib->sysFds[pin], 0L, SEEK_SET);
@@ -492,7 +494,7 @@ static int _digitalWrite (int pin, int value)
 	int bank;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] != -1) {
+		if (pin >= 0 && pin <= 255 && lib->sysFds[pin] != -1) {
 			if (value == LOW) {
 				if (write (lib->sysFds[pin], "0\n", 2) < 0)
 					msg(MSG_ERR,
@@ -504,6 +506,7 @@ static int _digitalWrite (int pin, int value)
 					"%s : %s\nEdit direction file to output mode for\n\t/sys/class/gpio/gpio%d/direction\n",
 					__func__, strerror(errno), pin + N1_GPIO_PIN_BASE);
 			}
+			return 0;
 		}
 		return -1;
 	}
@@ -513,6 +516,9 @@ static int _digitalWrite (int pin, int value)
 
 	bank = pin / 32;
 	setClkState(pin, N1_CLK_ENABLE);
+
+	/* Any non-LOW value is HIGH */
+	value = (value == LOW) ? LOW : HIGH;
 
 	switch (value) {
 	case LOW:
@@ -589,11 +595,11 @@ static int _digitalWriteByte (const unsigned int value)
 	/* Wiring PI GPIO0 = N1 GPIO1_A.1 */
 	gpioBits1.bits.bit1  = (value & 0x01);
 	/* Wiring PI GPIO1 = N1 GPIO1_A.2 */
-	gpioBits1.bits.bit2  = (value & 0x02);
+	gpioBits1.bits.bit2  = !!(value & 0x02);
 	/* Wiring PI GPIO2 = N1 GPIO1_A.3 */
-	gpioBits1.bits.bit3  = (value & 0x04);
+	gpioBits1.bits.bit3  = !!(value & 0x04);
 	/* Wiring PI GPIO3 = N1 GPIO1_A.4 */
-	gpioBits1.bits.bit4  = (value & 0x08);
+	gpioBits1.bits.bit4  = !!(value & 0x08);
 	/* Wiring PI GPIO4 = N1 GPIO1_B.5 */
 	gpioBits1.bits.bit14 = (value & 0x10);
 	/* Wiring PI GPIO5 = N1 GPIO1_C.2 */
@@ -601,7 +607,7 @@ static int _digitalWriteByte (const unsigned int value)
 	/* Wiring PI GPIO6 = N1 GPIO1_D.0 */
 	gpioBits1.bits.bit25 = (value & 0x40);
 	/* Wiring PI GPIO7 = N1 GPIO1_A.0 */
-	gpioBits1.bits.bit0  = (value & 0x80);
+	gpioBits1.bits.bit0  = !!(value & 0x80);
 
 	/* Update data register */
 	*(gpio[1] + (N1_GPIO_SET_OFFSET >> 2)) = gpioBits1.wvalue;

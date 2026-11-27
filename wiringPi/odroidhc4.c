@@ -272,19 +272,20 @@ static int _getModeToGpio (int mode, int pin)
 	switch (mode) {
 	/* Native gpio number */
 	case	MODE_GPIO:
-		retPin = pin;
+		/* only GPIOH/A/X have register offsets */
+		retPin = gpioToGPFSELReg(pin) < 0 ? -1 : pin;
 		break;
 	/* Native gpio number for sysfs */
 	case	MODE_GPIO_SYS:
-		retPin = lib->sysFds[pin] != -1 ? pin : -1;
+		retPin = (pin >= 0 && pin < 256 && lib->sysFds[pin] != -1) ? pin : -1;
 		break;
 	/* wiringPi number */
 	case	MODE_PINS:
-		retPin = pin < 64 ? pinToGpio[pin] : -1;
+		retPin = (pin >= 0 && pin < 64) ? pinToGpio[pin] : -1;
 		break;
 	/* header pin number */
 	case	MODE_PHYS:
-		retPin = pin < 64 ? phyToGpio[pin] : -1;
+		retPin = (pin >= 0 && pin < 64) ? phyToGpio[pin] : -1;
 		break;
 	default	:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -363,10 +364,12 @@ static int _pinMode (int pin, int mode)
 		*(gpio + fsel) = (*(gpio + fsel) & ~(1 << shift));
 		break;
 	case	SOFT_PWM_OUTPUT:
-		softPwmCreate (pin, 0, 100);
+		if (softPwmCreate (origPin, 0, 100) != 0)
+			return -1;
 		break;
 	case	SOFT_TONE_OUTPUT:
-		softToneCreate (pin);
+		if (softToneCreate (origPin) != 0)
+			return -1;
 		break;
 	default:
 		msg(MSG_WARN, "%s : Unknown Mode %d\n", __func__, mode);
@@ -457,7 +460,7 @@ static int _digitalRead (int pin)
 	char c ;
 
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] == -1)
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
 			return -1;
 
 		lseek	(lib->sysFds[pin], 0L, SEEK_SET);
@@ -482,16 +485,14 @@ static int _digitalRead (int pin)
 static int _digitalWrite (int pin, int value)
 {
 	if (lib->mode == MODE_GPIO_SYS) {
-		if (lib->sysFds[pin] != -1) {
-			if (value == LOW) {
-				if (write(lib->sysFds[pin], "0\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			} else {
-				if (write(lib->sysFds[pin], "1\n", 2) < 0)
-					msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
-			}
+		if (pin < 0 || pin >= 256 || lib->sysFds[pin] == -1)
+			return -1;
+
+		if (write(lib->sysFds[pin], (value == LOW) ? "0\n" : "1\n", 2) < 0) {
+			msg(MSG_WARN, "%s: Failed with reading from sysfs GPIO node. \n", __func__);
+			return -1;
 		}
-		return -1;
+		return 0;
 	}
 
 	if ((pin = _getModeToGpio(lib->mode, pin)) < 0)
