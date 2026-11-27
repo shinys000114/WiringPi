@@ -181,18 +181,26 @@ int _drcSetupNet (const char *ipAddress, const char *port, const char *password)
       continue ;
 
     if (connect (remoteFd, rp->ai_addr, rp->ai_addrlen) < 0)
+    {
+      close (remoteFd) ;
       continue ;
+    }
 
     if (authenticate (remoteFd, password) < 0)
     {
       close (remoteFd) ;
+      freeaddrinfo (result) ;
       errno = EACCES ;		// Permission denied
       return -1 ;
     }
     else
+    {
+      freeaddrinfo (result) ;
       return remoteFd ;
+    }
   }
 
+  freeaddrinfo (result) ;
   errno = EHOSTUNREACH ;	// Host unreachable - may not be right, but good enough
   return -1 ; // Nothing connected
 }
@@ -212,7 +220,7 @@ static void myPinMode (struct wiringPiNodeStruct *node, int pin, int mode)
   cmd.cmd  = DRCN_PIN_MODE ;
   cmd.data = mode ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 }
 
@@ -230,7 +238,7 @@ static void myPullUpDnControl (struct wiringPiNodeStruct *node, int pin, int mod
   cmd.cmd  = DRCN_PULL_UP_DN ;
   cmd.data = mode ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 }
 
@@ -248,7 +256,7 @@ static void myDigitalWrite (struct wiringPiNodeStruct *node, int pin, int value)
   cmd.cmd  = DRCN_DIGITAL_WRITE ;
   cmd.data = value ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 }
 
@@ -284,7 +292,7 @@ static void myAnalogWrite (struct wiringPiNodeStruct *node, int pin, int value)
   cmd.cmd  = DRCN_ANALOG_WRITE ;
   cmd.data = value ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 }
 
@@ -302,7 +310,7 @@ static void myPwmWrite (struct wiringPiNodeStruct *node, int pin, int value)
   cmd.cmd  = DRCN_PWM_WRITE ;
   cmd.data = value ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 }
 
@@ -320,7 +328,7 @@ static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
   cmd.cmd  = DRCN_ANALOG_READ ;
   cmd.data = 0 ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 
   return cmd.data ;
@@ -340,7 +348,7 @@ static int myDigitalRead (struct wiringPiNodeStruct *node, int pin)
   cmd.cmd  = DRCN_DIGITAL_READ ;
   cmd.data = 0 ;
 
-  (void)send (node->fd, &cmd, sizeof (cmd), 0) ;
+  (void)send (node->fd, &cmd, sizeof (cmd), MSG_NOSIGNAL) ;
   (void)recv (node->fd, &cmd, sizeof (cmd), 0) ;
 
   return cmd.data ;
@@ -385,7 +393,10 @@ int drcSetupNet (const int pinBase, const int numPins, const char *ipAddress, co
   len = sizeof (struct drcNetComStruct) ;
 
   if (setsockopt (fd, SOL_SOCKET, SO_RCVLOWAT, (void *)&len, sizeof (len)) < 0)
+  {
+    close (fd) ;
     return FALSE ;
+  }
 
   node = wiringPiNewNode (pinBase, numPins) ;
 

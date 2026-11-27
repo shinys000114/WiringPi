@@ -50,6 +50,7 @@
 #include <errno.h>
 #include <string.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <sys/ioctl.h>
 #include <asm/ioctl.h>
 #include <linux/i2c.h>
@@ -127,6 +128,11 @@ int wiringPiI2CReadBlock (int fd, int reg, uint8_t *buff, int size)
 
 	uint8_t reg_addr[1] = { reg };
 
+	if (fd < 0 || fd >= (int)sizeof (fdToSlaveAddress)) {
+		errno = EBADF;
+		return -1;
+	}
+
 	msgs[0].addr	= fdToSlaveAddress[fd];
 	msgs[0].flags	= 0;
 	msgs[0].len	= 1;
@@ -187,6 +193,16 @@ int wiringPiI2CWriteReg16 (int fd, int reg, int value)
 int wiringPiI2CWriteBlock (int fd, int reg, uint8_t *buff, int size)
 {
 	uint8_t temp[50];
+
+	if (fd < 0 || fd >= (int)sizeof (fdToSlaveAddress)) {
+		errno = EBADF;
+		return -1;
+	}
+	if (size < 0 || size > (int)sizeof (temp) - 1) {
+		errno = EINVAL;
+		return -1;
+	}
+
 	temp[0] = reg;
 	memcpy(&temp[1], buff, size);
 
@@ -219,10 +235,14 @@ int wiringPiI2CSetupInterface (const char *device, int devId)
 	}
 
 	if (ioctl (fd, I2C_SLAVE, devId) < 0) {
-		return wiringPiFailure (WPI_ALMOST, "Unable to select I2C device: %s\n", strerror (errno)) ;
+		(void)wiringPiFailure (WPI_ALMOST, "Unable to select I2C device: %s\n", strerror (errno)) ;
+		close (fd) ;
+		return -1 ;
 	}
 
-	fdToSlaveAddress[fd] = devId;
+	// The block read/write calls need the address; smbus calls work without it
+	if (fd < (int)sizeof (fdToSlaveAddress))
+		fdToSlaveAddress[fd] = devId;
 
 	return fd ;
 }

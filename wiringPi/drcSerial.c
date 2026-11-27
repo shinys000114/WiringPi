@@ -157,7 +157,7 @@ int drcSetupSerial (const int pinBase, const int numPins, const char *device, co
 
 // Flush any pending input
 
-  while (serialDataAvail (fd))
+  while (serialDataAvail (fd) > 0)
     (void)serialGetchar (fd) ;
 
   ok = FALSE ;
@@ -166,7 +166,7 @@ int drcSetupSerial (const int pinBase, const int numPins, const char *device, co
     serialPutchar (fd, '@') ;		// Ping
     then = time (NULL) + 2 ;
     while (time (NULL) < then)
-      if (serialDataAvail (fd))
+      if (serialDataAvail (fd) > 0)
       {
         if (serialGetchar (fd) == '@')
         {

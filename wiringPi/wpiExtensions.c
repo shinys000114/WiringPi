@@ -33,6 +33,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/types.h>
 #include <fcntl.h>
 
@@ -106,6 +107,9 @@ static void verbError (const char *message, ...)
 
 static char *extractInt (char *progName, char *p, int *num)
 {
+  char *end ;
+  long v ;
+
   if (*p != ':')
   {
     verbError ("%s: colon expected", progName) ;
@@ -120,17 +124,18 @@ static char *extractInt (char *progName, char *p, int *num)
     return NULL ;
   }
 
-  *num = strtol (p, NULL, 0) ;
+  errno = 0 ;
+  v = strtol (p, &end, 0) ;
 
-// Increment p, but we need to check for hex 0x
+  if (((*end != ':') && (*end != 0)) || (errno == ERANGE) || (v > INT_MAX))
+  {
+    verbError ("%s: invalid number", progName) ;
+    return NULL ;
+  }
 
-  if ((*p == '0') && (*(p + 1) == 'x'))
-    p +=2 ;
+  *num = (int)v ;
 
-  while (isxdigit (*p))
-    ++p ;
-
-  return p ;
+  return end ;
 }
 
 
@@ -180,6 +185,12 @@ static char *extractStr (char *progName, char *p, char **str)
       ++q ;
   }
 
+  if (quoted && (*q != ']'))
+  {
+    verbError ("%s: closing ] expected", progName) ;
+    return NULL ;
+  }
+
   *str = r = calloc (q - p + 2, 1) ;	// Zeros it
 
   while (p != q)
@@ -213,9 +224,7 @@ static int doExtensionMcp23008 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp23008Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return mcp23008Setup (pinBase, i2c) ;
 }
 
 
@@ -239,9 +248,7 @@ static int doExtensionMcp23016 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp23016Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return mcp23016Setup (pinBase, i2c) ;
 }
 
 
@@ -265,9 +272,7 @@ static int doExtensionMcp23017 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp23017Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return mcp23017Setup (pinBase, i2c) ;
 }
 
 
@@ -300,9 +305,7 @@ static int doExtensionMcp23s08 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp23s08Setup (pinBase, spi, port) ;
-
-  return TRUE ;
+  return mcp23s08Setup (pinBase, spi, port) ;
 }
 
 
@@ -335,9 +338,7 @@ static int doExtensionMcp23s17 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp23s17Setup (pinBase, spi, port) ;
-
-  return TRUE ;
+  return mcp23s17Setup (pinBase, spi, port) ;
 }
 
 
@@ -372,9 +373,7 @@ static int doExtensionSr595 (char *progName, int pinBase, char *params)
   if ((params = extractInt (progName, params, &latch)) == NULL)
     return FALSE ;
 
-  sr595Setup (pinBase, pins, data, clock, latch) ;
-
-  return TRUE ;
+  return sr595Setup (pinBase, pins, data, clock, latch) ;
 }
 
 
@@ -398,9 +397,7 @@ static int doExtensionPcf8574 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  pcf8574Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return pcf8574Setup (pinBase, i2c) ;
 }
 
 
@@ -424,9 +421,7 @@ static int doExtensionAds1115 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  ads1115Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return ads1115Setup (pinBase, i2c) ;
 }
 
 
@@ -450,9 +445,7 @@ static int doExtensionPcf8591 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  pcf8591Setup (pinBase, i2c) ;
-
-  return TRUE ;
+  return pcf8591Setup (pinBase, i2c) ;
 }
 
 
@@ -465,9 +458,7 @@ static int doExtensionPcf8591 (char *progName, int pinBase, char *params)
 
 static int doExtensionPseudoPins (UNU char *progName, int pinBase, UNU char *params)
 {
-  pseudoPinsSetup (pinBase) ;
-
-  return TRUE ;
+  return pseudoPinsSetup (pinBase) ;
 }
 
 
@@ -480,9 +471,7 @@ static int doExtensionPseudoPins (UNU char *progName, int pinBase, UNU char *par
 
 static int doExtensionBmp180 (UNU char *progName, int pinBase, UNU char *params)
 {
-  bmp180Setup (pinBase) ;
-
-  return TRUE ;
+  return bmp180Setup (pinBase) ;
 }
 
 
@@ -495,9 +484,7 @@ static int doExtensionBmp180 (UNU char *progName, int pinBase, UNU char *params)
 
 static int doExtensionHtu21d (UNU char *progName, int pinBase, UNU char *params)
 {
-  htu21dSetup (pinBase) ;
-
-  return TRUE ;
+  return htu21dSetup (pinBase) ;
 }
 
 
@@ -557,9 +544,7 @@ static int doExtensionMax31855 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  max31855Setup (pinBase, spi) ;
-
-  return TRUE ;
+  return max31855Setup (pinBase, spi) ;
 }
 
 
@@ -583,9 +568,7 @@ static int doExtensionMcp3002 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp3002Setup (pinBase, spi) ;
-
-  return TRUE ;
+  return mcp3002Setup (pinBase, spi) ;
 }
 
 
@@ -609,9 +592,7 @@ static int doExtensionMcp3004 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp3004Setup (pinBase, spi) ;
-
-  return TRUE ;
+  return mcp3004Setup (pinBase, spi) ;
 }
 
 
@@ -635,9 +616,7 @@ static int doExtensionMax5322 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  max5322Setup (pinBase, spi) ;
-
-  return TRUE ;
+  return max5322Setup (pinBase, spi) ;
 }
 
 
@@ -661,9 +640,7 @@ static int doExtensionMcp4802 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp4802Setup (pinBase, spi) ;
-
-  return TRUE ;
+  return mcp4802Setup (pinBase, spi) ;
 }
 
 
@@ -676,8 +653,7 @@ static int doExtensionMcp4802 (char *progName, int pinBase, char *params)
 
 static int doExtensionSn3218 (UNU char *progName, int pinBase, UNU char *params)
 {
-  sn3218Setup (pinBase) ;
-  return TRUE ;
+  return sn3218Setup (pinBase) ;
 }
 
 
@@ -719,9 +695,7 @@ static int doExtensionMcp3422 (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  mcp3422Setup (pinBase, i2c, sampleRate, gain) ;
-
-  return TRUE ;
+  return mcp3422Setup (pinBase, i2c, sampleRate, gain) ;
 }
 
 
@@ -764,9 +738,7 @@ static int doExtensionDrcS (char *progName, int pinBase, char *params)
     return FALSE ;
   }
 
-  drcSetupSerial (pinBase, pins, port, baud) ;
-
-  return TRUE ;
+  return drcSetupSerial (pinBase, pins, port, baud) ;
 }
 
 
@@ -899,7 +871,7 @@ int loadWPiExtension (char *progName, char *extensionData, int printErrors)
 
   while (isdigit (*p))
   {
-    if (pinBase > 2147483647) // 2^31-1 ... Lets be realistic here...
+    if (pinBase > (2147483647 - (*p - '0')) / 10) // would overflow int
     {
       verbError ("%s: pinBase too large", progName) ;
       return FALSE ;

@@ -69,14 +69,14 @@ void shiftOut (uint8_t dPin, uint8_t cPin, uint8_t order, uint8_t val)
   if (order == MSBFIRST)
     for (i = 7 ; i >= 0 ; --i)
     {
-      digitalWrite (dPin, val & (1 << i)) ;
+      digitalWrite (dPin, (val >> i) & 1) ;
       digitalWrite (cPin, HIGH) ;
       digitalWrite (cPin, LOW) ;
     }
   else
     for (i = 0 ; i < 8 ; ++i)
     {
-      digitalWrite (dPin, val & (1 << i)) ;
+      digitalWrite (dPin, (val >> i) & 1) ;
       digitalWrite (cPin, HIGH) ;
       digitalWrite (cPin, LOW) ;
     }

@@ -77,6 +77,8 @@ void runRemoteCommands (int fd)
 
       case DRCN_PULL_UP_DN:
 	pullUpDnControl (pin, cmd.data) ;
+	if (send (fd, &cmd, sizeof (cmd), 0) != sizeof (cmd))	// the client waits for the echo
+	  return ;
 	break ;
 
       case DRCN_PWM_WRITE:

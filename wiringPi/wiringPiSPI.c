@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <errno.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -106,21 +107,30 @@ int wiringPiSPISetupInterface	(const char *device, int channel, int speed, int m
 		return wiringPiFailure (WPI_ALMOST,
 			"Unable to open %s: %s\n",device , strerror (errno));
 
+	// Set SPI parameters.
+	if (ioctl (fd, SPI_IOC_WR_MODE, &mode) < 0) {
+		(void)wiringPiFailure (WPI_ALMOST,
+			"SPI Mode Change failure: %s\n", strerror (errno));
+		close (fd) ;
+		return -1 ;
+	}
+
+	if (ioctl (fd, SPI_IOC_WR_BITS_PER_WORD, &spiBPW) < 0) {
+		(void)wiringPiFailure (WPI_ALMOST,
+			"SPI BPW Change failure: %s\n", strerror (errno));
+		close (fd) ;
+		return -1 ;
+	}
+
+	if (ioctl (fd, SPI_IOC_WR_MAX_SPEED_HZ, &speed) < 0) {
+		(void)wiringPiFailure (WPI_ALMOST,
+			"SPI Speed Change failure: %s\n", strerror (errno));
+		close (fd) ;
+		return -1 ;
+	}
+
 	spiSpeeds [channel] = speed ;
 	spiFds    [channel] = fd ;
-
-	// Set SPI parameters.
-	if (ioctl (fd, SPI_IOC_WR_MODE, &mode) < 0)
-		return wiringPiFailure (WPI_ALMOST,
-			"SPI Mode Change failure: %s\n", strerror (errno));
-
-	if (ioctl (fd, SPI_IOC_WR_BITS_PER_WORD, &spiBPW) < 0)
-		return wiringPiFailure (WPI_ALMOST,
-			"SPI BPW Change failure: %s\n", strerror (errno));
-
-	if (ioctl (fd, SPI_IOC_WR_MAX_SPEED_HZ, &speed) < 0)
-		return wiringPiFailure (WPI_ALMOST,
-			"SPI Speed Change failure: %s\n", strerror (errno));
 
 	return fd ;
 }
@@ -163,6 +173,9 @@ int wiringPiSPISetupMode (int channel, int speed, int mode)
 	case MODEL_ODROID_N1:
 		sprintf(device, "%s%d", spiDevType1, channel);
 	break;
+	default:
+		return wiringPiFailure (WPI_ALMOST,
+			"SPI is not supported on this board.\n");
 	}
 
 	return wiringPiSPISetupInterface(device, channel, speed, mode);

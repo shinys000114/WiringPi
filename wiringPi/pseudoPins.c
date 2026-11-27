@@ -45,9 +45,12 @@
 
 #include "pseudoPins.h"
 
+// node->data0 is only 32 bits wide, too small for a 64-bit pointer
+static int *pseudoPinsPtr ;
+
 static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
 {
-  int *ptr   = (int *)(uintptr_t) node->data0 ;
+  int *ptr   = pseudoPinsPtr ;
   int  myPin = pin - node->pinBase ;
 
   return *(ptr + myPin) ;
@@ -56,7 +59,7 @@ static int myAnalogRead (struct wiringPiNodeStruct *node, int pin)
 
 static void myAnalogWrite (struct wiringPiNodeStruct *node, int pin, int value)
 {
-  int *ptr   = (int *)(uintptr_t) node->data0 ;
+  int *ptr   = pseudoPinsPtr ;
   int  myPin = pin - node->pinBase ;
 
   *(ptr + myPin) = value ;
@@ -73,19 +76,34 @@ int pseudoPinsSetup (const int pinBase)
 {
   struct wiringPiNodeStruct *node ;
   void *ptr ;
+  int fd ;
+
+  fd = shm_open (SHARED_NAME, O_CREAT | O_RDWR, 0666) ;
+
+  if (fd < 0)
+    return FALSE ;
+
+  (void)fchmod (fd, 0666) ;	// undo umask so all users can share the pins
+
+  if (ftruncate (fd, PSEUDO_PINS * sizeof (int)) < 0)
+  {
+    close (fd) ;
+    return FALSE ;
+  }
+
+  ptr = mmap (NULL, PSEUDO_PINS * sizeof (int), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) ;
+
+  if (ptr == MAP_FAILED)
+  {
+    close (fd) ;
+    return FALSE ;
+  }
+
+  pseudoPinsPtr = (int *)ptr ;
 
   node = wiringPiNewNode (pinBase, PSEUDO_PINS) ;
 
-  node->fd = shm_open (SHARED_NAME, O_CREAT | O_RDWR, 0666) ;
-
-  if (node->fd < 0)
-    return FALSE ;
-
-  if (ftruncate (node->fd, PSEUDO_PINS * sizeof (int)) < 0)
-    return FALSE ;
-
-  ptr = mmap (NULL, PSEUDO_PINS * sizeof (int), PROT_READ | PROT_WRITE, MAP_SHARED, node->fd, 0) ;
-
+  node->fd    = fd ;
   node->data0 = (unsigned int)(uintptr_t) ptr ;
 
   node->analogRead  = myAnalogRead ;
