@@ -67,7 +67,7 @@ static const int phyToGpio[64] = {
 	191, 24,	// 21 | 22 : GPA2.6(SPI_1.MISO), GPX2.0
 	189,190,	// 23 | 24 : GPA2.4(SPI_1.SCLK), GPA2.5(SPI_1.CSN)
 	-1,  25,	// 25 | 26 : GND, GPX2.1
-	187,188,	// 27 | 28 : GPA2.2(I2C_5.SDA), GPA2.4(I2C_5.SCL)
+	187,188,	// 27 | 28 : GPA2.2(I2C_5.SDA), GPA2.3(I2C_5.SCL)
 	28,  -1,	// 29 | 30 : GPX2.4, GND
 	30,  29,	// 31 | 32 : GPX2.6, GPX2.5
 	31,  -1,	// 33 | 34 : GPX2.7, GND
