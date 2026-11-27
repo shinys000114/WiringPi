@@ -1542,6 +1542,9 @@ int wiringPiSetupSys (void)
 		switch (libwiring.model) {
 		case	MODEL_ODROID_N1:
 		case	MODEL_ODROID_N2:
+		case	MODEL_ODROID_C4:
+		case	MODEL_ODROID_HC4:
+		case	MODEL_ODROID_C5:
 			sprintf (fName, "/sys/class/gpio/gpio%d/value", pin + libwiring.pinBase);
 			break;
 		default:

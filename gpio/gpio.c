@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <dirent.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -296,6 +297,29 @@ static void doI2Cdetect (UNU int argc, char *argv [])
 
 
 /*
+ * gpioScanLimit:
+ *	One past the highest exported sysfs gpio number, at least 256.
+ *	The Amlogic C4/HC4/N2 (base 410) and C5 (base 428) kernels number
+ *	their header gpios above 255.
+ *********************************************************************************
+ */
+static int gpioScanLimit (void)
+{
+	DIR *d ;
+	struct dirent *de ;
+	int n, lim = 256 ;
+
+	if ((d = opendir ("/sys/class/gpio")) == NULL)
+		return lim ;
+	while ((de = readdir (d)) != NULL)
+		if (sscanf (de->d_name, "gpio%d", &n) == 1 && n >= lim && n < INT_MAX)	// "gpiochipN" does not match
+			lim = n + 1 ;
+	closedir (d) ;
+	return lim ;
+}
+
+
+/*
  * doExports:
  *	List all GPIO exports
  *********************************************************************************
@@ -304,11 +328,12 @@ static void doExports (UNU int argc, UNU char *argv [])
 {
 	int fd ;
 	int i, l, first ;
+	int last = gpioScanLimit () ;
 	char fName [128] ;
 	char buf [16] ;
 
 	// Crude, but effective
-	for (first = 0, i = 0 ; i < 256 ; ++i) {
+	for (first = 0, i = 0 ; i < last ; ++i) {
 		// Try to read the direction
 		sprintf (fName, "/sys/class/gpio/gpio%d/direction", i) ;
 		if ((fd = open (fName, O_RDONLY)) == -1)
@@ -586,8 +611,9 @@ void doUnexportall (char *progName)
 {
 	FILE *fd ;
 	int pin ;
+	int last = gpioScanLimit () ;
 
-	for (pin = 0 ; pin < 256 ; ++pin) {
+	for (pin = 0 ; pin < last ; ++pin) {
 		if ((fd = fopen ("/sys/class/gpio/unexport", "w")) == NULL) {
 			fprintf (stderr, "%s: Unable to open GPIO export interface\n", progName) ;
 			exit (1) ;
