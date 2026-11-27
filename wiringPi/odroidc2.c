@@ -448,11 +448,15 @@ static int _getAlt (int pin)
 			break;
 		case	11:
 			if (*(gpio + C2_MUX_REG_3_OFFSET) & (1 << 3))			{ mode = 2; break; }
-			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << 19))			{ mode = 3; break; }
+			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << 17))			{ mode = 3; break; }
 			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << 8))			{ mode = 5; break; }
 			break;
-		case    12 ... 14:
-			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << (30 - shift)))	{ mode = 3; break; }
+		case	12:
+			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << 16))			{ mode = 3; break; }
+			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << 9))			{ mode = 5; break; }
+			break;
+		case    13 ... 14:
+			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << (32 - shift)))	{ mode = 3; break; }
 			if (*(gpio + C2_MUX_REG_1_OFFSET) & (1 << (shift - 3)))		{ mode = 5; break; }
 			break;
 		case	15:
