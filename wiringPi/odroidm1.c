@@ -372,8 +372,8 @@ static int pwmRelease (int pin) {
 		return -1;
 	}
 
-	sprintf(pwmUnexport, "%d", (pwmPin % 2));
-	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, (pwmPin % 2));
+	sprintf(pwmUnexport, "%d", 0);
+	sprintf(pwmPinPath[pwmPin], "%s/pwm%d", sysPwmPath, 0);
 	if ((pwm = opendir(pwmPinPath[pwmPin])) != NULL) {
 		inputToSysNode(pwmPinPath[pwmPin], "enable", "0");
 		inputToSysNode(sysPwmPath, "unexport", pwmUnexport);
@@ -419,7 +419,7 @@ static void setClkState (int bank, int state)
 	uint8_t gpioPclkShift;
 
 	gpioPclkShift = (bank == 0 ? M1_PMU_CRU_GPIO_PCLK_BIT : (bank * M1_CRU_GPIO_PCLK_BIT));
-	regOffset = M1_PMU_CRU_GPIO_CLK_OFFSET;
+	regOffset = (bank == 0) ? M1_PMU_CRU_GPIO_CLK_OFFSET : M1_CRU_GPIO_CLK_OFFSET;
 
 	// Once the final address/data of the register is determined, 'bank' is determined to be zero or not.
 	bank = (bank != 0);
@@ -921,7 +921,7 @@ static int _digitalWriteByte (const unsigned int value)
 	}
 
 	setClkState(GPIO_SIZE * 0, M1_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 3, M1_CLK_ENABLE);
+	setClkState(3, M1_CLK_ENABLE);
 
 	/* Read data register */
 	gpio0.wvalue = *(gpio[0] + M1_GPIO_GET_OFFSET);
@@ -945,7 +945,7 @@ static int _digitalWriteByte (const unsigned int value)
 	gpio0.bits.bit14 = ((value & 0x80) >> 7);
 
 	/* Update data register */
-	*(gpio[0] + (M1_GPIO_SET_OFFSET + 0x1)) = (M1_WRITE_BYTE_MASK_GPIO0_H | (gpio0.wvalue >> 16));
+	*(gpio[0] + (M1_GPIO_SET_OFFSET + 0x1)) = (M1_WRITE_BYTE_MASK_GPIO0_H_M1 | (gpio0.wvalue >> 16));
 	*(gpio[0] + M1_GPIO_SET_OFFSET) = (M1_WRITE_BYTE_MASK_GPIO0_L | (gpio0.wvalue & 0xffff));
 
 	*(gpio[3] + (M1_GPIO_SET_OFFSET + 0x1)) = (M1_WRITE_BYTE_MASK_GPIO3_H | (gpio3.wvalue >> 16));
@@ -966,7 +966,7 @@ static unsigned int _digitalReadByte (void)
 	}
 
 	setClkState(GPIO_SIZE * 0, M1_CLK_ENABLE);
-	setClkState(GPIO_SIZE * 3, M1_CLK_ENABLE);
+	setClkState(3, M1_CLK_ENABLE);
 
 	/* Read data register */
 	gpio0.wvalue = *(gpio[0] + M1_GPIO_GET_OFFSET);

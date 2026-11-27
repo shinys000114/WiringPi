@@ -80,8 +80,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // GPIO write mask for WriteByte
 #define M1_WRITE_BYTE_MASK_GPIO0_H	0x00070000
+#define M1_WRITE_BYTE_MASK_GPIO0_H_M1	0x00030000	/* ODROID-M1: GPIO0_C0, GPIO0_C1 only */
 #define M1_WRITE_BYTE_MASK_GPIO0_L	0x40000000
-#define M1_WRITE_BYTE_MASK_GPIO2_L	0x61100000
+#define M1_WRITE_BYTE_MASK_GPIO2_L	0x61800000
 #define M1_WRITE_BYTE_MASK_GPIO3_H	0x03C00000
 #define M1_WRITE_BYTE_MASK_GPIO3_L	0x04000000
 
