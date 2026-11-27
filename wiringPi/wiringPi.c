@@ -315,41 +315,27 @@ void setKernelVersion() {
 	int i;
 
 	int kernelNumbers[3] = { 0, };
-	int revLastIndex = 0;
-	char revisionStringBuf[8];
 
 	uname(&uname_buf);
-	memcpy(kernelVersion->release, uname_buf.release, strlen(uname_buf.release));
+	snprintf(kernelVersion->release, sizeof(kernelVersion->release),
+		"%s", uname_buf.release);
 
 	buf = strtok(uname_buf.release, delimiter);
 	for (i = 0; i < 2; i++) {
 		switch (i) {
 		case 0:
-			kernelNumbers[i] = atoi(buf);
+			kernelNumbers[i] = buf ? atoi(buf) : 0;
 			buf = strtok(NULL, delimiter);
 		break;
 		case 1:
-			kernelNumbers[i] = atoi(buf);
+			kernelNumbers[i] = buf ? atoi(buf) : 0;
 			buf = strtok(NULL, "\n");
 		break;
 		}
 	}
 
-	if (isdigit(buf[0])) {
-		for (i = 0; i < (int) strlen(buf); i++) {
-			if (!isdigit(buf[i])) {
-				revLastIndex = i - 1;
-				break;
-			}
-		}
-
-		memcpy(revisionStringBuf, buf, revLastIndex + 1);
-
-		revisionStringBuf[revLastIndex + 1] = '\n';
-		kernelNumbers[2] = atoi(revisionStringBuf);
-	} else {
-		kernelNumbers[2] = 0;
-	}
+	/* "147-rtk", "337" or "0-18-arm64": atoi() stops at the first non-digit */
+	kernelNumbers[2] = (buf && isdigit((unsigned char)buf[0])) ? atoi(buf) : 0;
 
 	kernelVersion->major = kernelNumbers[0];
 	kernelVersion->minor = kernelNumbers[1];
@@ -370,6 +356,9 @@ char cmpKernelVersion(int num, ...) {
 	int i;
 	char ret = FALSE;
 
+	if (num < KERN_NUM_TO_MAJOR || num > KERN_NUM_TO_REVISION)
+		msg(MSG_ERR, "%s: Unknown fixed argument %d. \n", __func__, num);
+
 	va_start(valist, num);
 
 	for (i = 0; i < num; i++) {
@@ -383,13 +372,16 @@ char cmpKernelVersion(int num, ...) {
 	break;
 	case KERN_NUM_TO_MINOR:
 		if (kernelVersion->major > versionCompareTo[0] ||
-		    kernelVersion->minor >= versionCompareTo[1])
+		    (kernelVersion->major == versionCompareTo[0] &&
+		     kernelVersion->minor >= versionCompareTo[1]))
 			ret = TRUE;
 	break;
 	case KERN_NUM_TO_REVISION:
 		if (kernelVersion->major > versionCompareTo[0] ||
-		    kernelVersion->minor > versionCompareTo[1] ||
-		    kernelVersion->revision >= versionCompareTo[2])
+		    (kernelVersion->major == versionCompareTo[0] &&
+		     (kernelVersion->minor > versionCompareTo[1] ||
+		      (kernelVersion->minor == versionCompareTo[1] &&
+		       kernelVersion->revision >= versionCompareTo[2]))))
 			ret = TRUE;
 	break;
 	default:
@@ -410,6 +402,7 @@ int getModelFromCpuinfo(char *line, FILE *cpuFd) {
 			if (strncmp(line, "Hardware", 8) == 0)
 				break;
 		}
+		fclose(cpuFd);
 
 		if (!(strncmp(line, "Hardware", 8) != 0)) {
 			if (wiringPiDebug)
@@ -419,7 +412,7 @@ int getModelFromCpuinfo(char *line, FILE *cpuFd) {
 			if (!model)
 				return -1;
 
-			strcpy(line, model);
+			memmove(line, model, strlen(model) + 1);
 			return 0;
 		}
 	}
@@ -432,7 +425,10 @@ int getModelFromDt(char *line, FILE *dtFd) {
 	char *model;
 
 	if ((dtFd = fopen("/proc/device-tree/model", "r")) != NULL) {
-		if (fgets(line, 120, dtFd) == NULL)
+		char *got = fgets(line, 120, dtFd);
+
+		fclose(dtFd);
+		if (got == NULL)
 			return -1;
 
 		if (wiringPiDebug)
@@ -442,7 +438,7 @@ int getModelFromDt(char *line, FILE *dtFd) {
 		if (!model)
 			return -1;
 
-		strcpy(line, model);
+		memmove(line, model, strlen(model) + 1);
 		return 0;
 	}
 
@@ -452,13 +448,16 @@ int getModelFromDt(char *line, FILE *dtFd) {
 /*----------------------------------------------------------------------------*/
 int piGpioLayout (void) {
 	FILE *cpuFd = NULL, *dtFd = NULL;
-	char line[120];
+	char line[120] = "";
 	char *model, *modelCodename, *buf, *seps = "\t\n\v\f\r ";
 	int sizeOfAssignedModelNames = 0;
 	int i;
 
-	if (getModelFromDt(line, dtFd) != 0 && getModelFromCpuinfo(line, cpuFd) != 0)
+	if (getModelFromDt(line, dtFd) != 0 && getModelFromCpuinfo(line, cpuFd) != 0) {
 		wiringPiFailure(WPI_FATAL, "** This board is not an Odroid **");
+		libwiring.model = MODEL_UNKNOWN;
+		goto model_done;
+	}
 
 	for (i = 1; i < (int)(sizeof(piModelNames) / sizeof(char*)); i++) {
 		if (piModelNames[i] == NULL) {
@@ -496,6 +495,7 @@ int piGpioLayout (void) {
 		}
 	}
 
+model_done:
 	switch (libwiring.model) {
 		case MODEL_ODROID_C1:
 			libwiring.maker = MAKER_AMLOGIC;
@@ -507,17 +507,18 @@ int piGpioLayout (void) {
 			libwiring.mem = 3;
 			{
 				int fd = 0;
-				char buf[2];
+				char buf[8] = { 0, };
+				ssize_t n;
 
 				if ((fd = open("/sys/class/odroid/boardrev", O_RDONLY)) < 0) {
 					printf ("ERROR : file not found.(boardrev)\n");
 					libwiring.rev = 1;
 				} else {
-					if (read(fd, buf, sizeof(buf)) < 0) {
+					if ((n = read(fd, buf, sizeof(buf) - 1)) < 0) {
 						fprintf(stderr, "Unable to read from the file descriptor: %s \n", strerror(errno));
 					}
 					close(fd);
-					libwiring.rev = atoi(buf) + 1;
+					libwiring.rev = (n > 0) ? atoi(buf) + 1 : 1;
 				}
 			}
 			break;
@@ -722,6 +723,11 @@ void pwmSetRange (unsigned int range)
 void pwmSetClock (int divisor)
 {
 	setupCheck(__func__);
+
+	if (divisor < 1) {
+		msg(MSG_WARN, "%s: invalid divisor %d\n", __func__, divisor);
+		return;
+	}
 
 	if (libwiring.pwmSetClock) {
 		libwiring.pwmSetClock(divisor);
@@ -1224,15 +1230,15 @@ void delay (unsigned int howLong)
 /*----------------------------------------------------------------------------*/
 void delayMicrosecondsHard (unsigned int howLong)
 {
-	struct timeval tNow, tLong, tEnd;
+	struct timespec tStart, tNow;
+	int64_t target = (int64_t)howLong * 1000;
 
-	gettimeofday (&tNow, NULL) ;
-	tLong.tv_sec  = howLong / 1000000 ;
-	tLong.tv_usec = howLong % 1000000 ;
-	timeradd (&tNow, &tLong, &tEnd) ;
-
-	while (timercmp (&tNow, &tEnd, <))
-		gettimeofday (&tNow, NULL) ;
+	/* monotonic: a wall clock step (NTP, date) must not stretch the delay */
+	clock_gettime (CLOCK_MONOTONIC, &tStart) ;
+	do {
+		clock_gettime (CLOCK_MONOTONIC, &tNow) ;
+	} while ((int64_t)(tNow.tv_sec - tStart.tv_sec) * 1000000000LL +
+		 (tNow.tv_nsec - tStart.tv_nsec) < target) ;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -1530,6 +1536,9 @@ int wiringPiSetupSys (void)
 
 	for (pin = 0 ; pin < 256 ; ++pin)
 	{
+		if (libwiring.sysFds [pin] != -1)	// already open (wiringPiISR, earlier call)
+			continue;
+
 		switch (libwiring.model) {
 		case	MODEL_ODROID_N1:
 		case	MODEL_ODROID_N2:
