@@ -186,7 +186,8 @@ static void setClkState (int pin, int state)
 {
 	uint32_t target = 0;
 	uint8_t bank = pin / 32;
-	uint8_t shift = bank < 2 ? bank + 2 : bank + 1;
+	/* PMUCRU_CLKGATE_CON1: pclk_gpio0/1 = bit 3/4; CRU_CLKGATE_CON31: pclk_gpio2/3/4 = bit 3/4/5 */
+	uint8_t shift = bank < 2 ? bank + 3 : bank + 1;
 
 	target |= (1 << (shift + 16));
 
@@ -204,9 +205,8 @@ static void setClkState (int pin, int state)
 		break;
 	case N1_CLK_DISABLE:
 		if (bank < 2) {
-			target |= *(cru[0] + (N1_PMUCRU_GPIO_CLK_OFFSET >> 2));
-			target |=  (1 << shift);
-			*(cru[0] + (N1_PMUCRU_GPIO_CLK_OFFSET >> 2)) = target;
+			/* pclk_gpio0/1 are held enabled by kernel gpio irq users; never gate them */
+			break;
 		} else {
 			target |= *(cru[1] + (N1_CRU_GPIO_CLK_OFFSET >> 2));
 			target |=  (1 << shift);
@@ -386,8 +386,13 @@ static int _pullUpDnControl (int pin, int pud)
 			offset += N1_PMUGRF_PUPD_OFFSET;
 
 			target |= *(grf[0] + (offset >> 2));
-			target &= ~(1 << (gpioToShiftGReg(pin) * 2 + 1));
-			target |=  (1 << (gpioToShiftGReg(pin) * 2));
+			if (bank == 0 && group < 2) {
+				target |=  (1 << (gpioToShiftGReg(pin) * 2 + 1));
+				target |=  (1 << (gpioToShiftGReg(pin) * 2));
+			} else {
+				target &= ~(1 << (gpioToShiftGReg(pin) * 2 + 1));
+				target |=  (1 << (gpioToShiftGReg(pin) * 2));
+			}
 
 			*(grf[0] + (offset >> 2)) = target;
 		} else {
@@ -410,8 +415,13 @@ static int _pullUpDnControl (int pin, int pud)
 			offset += N1_PMUGRF_PUPD_OFFSET;
 
 			target |= *(grf[0] + (offset >> 2));
-			target |=  (1 << (gpioToShiftGReg(pin) * 2 + 1));
-			target &= ~(1 << (gpioToShiftGReg(pin) * 2));
+			if (bank == 0 && group < 2) {
+				target &= ~(1 << (gpioToShiftGReg(pin) * 2 + 1));
+				target |=  (1 << (gpioToShiftGReg(pin) * 2));
+			} else {
+				target |=  (1 << (gpioToShiftGReg(pin) * 2 + 1));
+				target &= ~(1 << (gpioToShiftGReg(pin) * 2));
+			}
 
 			*(grf[0] + (offset >> 2)) = target;
 		} else {
@@ -601,11 +611,11 @@ static int _digitalWriteByte (const unsigned int value)
 	/* Wiring PI GPIO3 = N1 GPIO1_A.4 */
 	gpioBits1.bits.bit4  = !!(value & 0x08);
 	/* Wiring PI GPIO4 = N1 GPIO1_B.5 */
-	gpioBits1.bits.bit14 = (value & 0x10);
+	gpioBits1.bits.bit13 = !!(value & 0x10);
 	/* Wiring PI GPIO5 = N1 GPIO1_C.2 */
-	gpioBits1.bits.bit19 = (value & 0x20);
+	gpioBits1.bits.bit18 = !!(value & 0x20);
 	/* Wiring PI GPIO6 = N1 GPIO1_D.0 */
-	gpioBits1.bits.bit25 = (value & 0x40);
+	gpioBits1.bits.bit24 = !!(value & 0x40);
 	/* Wiring PI GPIO7 = N1 GPIO1_A.0 */
 	gpioBits1.bits.bit0  = !!(value & 0x80);
 
@@ -648,13 +658,13 @@ static unsigned int _digitalReadByte (void)
 	if (gpioBits1.bits.bit4)
 		value |= 0x08;
 	/* Wiring PI GPIO4 = N1 GPIO1_B.5 */
-	if (gpioBits1.bits.bit14)
+	if (gpioBits1.bits.bit13)
 		value |= 0x10;
 	/* Wiring PI GPIO5 = N1 GPIO1_C.2 */
-	if (gpioBits1.bits.bit19)
+	if (gpioBits1.bits.bit18)
 		value |= 0x20;
 	/* Wiring PI GPIO6 = N1 GPIO1_D.0 */
-	if (gpioBits1.bits.bit25)
+	if (gpioBits1.bits.bit24)
 		value |= 0x40;
 	/* Wiring PI GPIO7 = N1 GPIO1_A.0 */
 	if (gpioBits1.bits.bit0)
